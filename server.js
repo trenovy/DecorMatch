@@ -856,7 +856,11 @@ function handleProjects(req, res, pathname, body, query) {
       palette: Array.isArray(body.palette) ? body.palette : [],
       photoColors: Array.isArray(body.photoColors) ? body.photoColors : [],
       photoName: body.photoName || '',
-      items: [],
+      aiIdea: body.aiIdea || '',
+      aiPrompt: body.aiPrompt || '',
+      items: Array.isArray(body.items) ? body.items.map(function (item) {
+        return { productId: String(item.productId || ''), quantity: Number(item.quantity) || 1 };
+      }).filter(function (item) { return !!item.productId; }) : [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -885,6 +889,8 @@ function handleProjects(req, res, pathname, body, query) {
       if (Array.isArray(body.palette)) project.palette = body.palette;
       if (Array.isArray(body.photoColors)) project.photoColors = body.photoColors;
       if (body.photoName != null) project.photoName = body.photoName;
+      if (body.aiIdea != null) project.aiIdea = body.aiIdea;
+      if (body.aiPrompt != null) project.aiPrompt = body.aiPrompt;
       project.updatedAt = new Date().toISOString();
       saveState();
       return sendJson(res, 200, { ok: true, project: project });

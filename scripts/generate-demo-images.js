@@ -176,16 +176,29 @@ products.forEach(function (product) {
   var name = String(product.name || 'Товар');
   if (name.length > 46) name = name.slice(0, 45) + '…';
 
+  var shape = icon(iconTypes[product.id] || (product.category === 'materials' ? 'wall' : product.category === 'furniture' ? 'chair' : 'vase'), color, dark);
+  shape = shape.split('fill="' + color + '"').join('fill="url(#prod)"');
+
   var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" width="600" height="450">' +
-    '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">' +
-    '<stop offset="0" stop-color="' + bg + '"/><stop offset="1" stop-color="#ffffff"/></linearGradient></defs>' +
+    '<defs>' +
+    '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="#ffffff"/><stop offset=".72" stop-color="' + bg + '"/><stop offset="1" stop-color="' + soft + '"/></linearGradient>' +
+    '<radialGradient id="spot"><stop offset="0" stop-color="#ffffff" stop-opacity=".9"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="prod" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="' + mix(color, '#ffffff', 0.45) + '"/>' +
+    '<stop offset=".55" stop-color="' + color + '"/>' +
+    '<stop offset="1" stop-color="' + dark + '"/></linearGradient>' +
+    '<filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">' +
+    '<feDropShadow dx="6" dy="14" stdDeviation="12" flood-color="#3c2f25" flood-opacity=".28"/></filter>' +
+    '<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3"/>' +
+    '<feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".05"/></feComponentTransfer></filter>' +
+    '</defs>' +
     '<rect width="600" height="450" fill="url(#bg)"/>' +
-    '<circle cx="300" cy="195" r="148" fill="' + soft + '" opacity=".55"/>' +
-    icon(iconTypes[product.id] || (product.category === 'materials' ? 'wall' : product.category === 'furniture' ? 'chair' : 'vase'), color, dark) +
-    '<rect x="0" y="386" width="600" height="64" fill="#ffffff" opacity=".9"/>' +
-    '<circle cx="34" cy="418" r="13" fill="' + color + '" stroke="#d8d2c9" stroke-width="2"/>' +
-    '<text x="60" y="424" font-family="Arial,sans-serif" font-size="19" fill="#2b3138">' + esc(name) + '</text>' +
-    '<text x="574" y="422" text-anchor="end" font-family="Arial,sans-serif" font-size="12" fill="#9a938a">DecorMatch · демо</text>' +
+    '<ellipse cx="300" cy="180" rx="270" ry="220" fill="url(#spot)"/>' +
+    '<path d="M0 360 H600 V450 H0 Z" fill="' + soft + '" opacity=".35"/>' +
+    '<ellipse cx="305" cy="370" rx="155" ry="24" fill="#4a3a2d" opacity=".18" filter="url(#grain)"/>' +
+    '<g filter="url(#shadow)">' + shape + '</g>' +
+    '<rect width="600" height="450" filter="url(#grain)" opacity=".45"/>' +
     '</svg>';
 
   fs.writeFileSync(path.join(imagesDir, product.id + '.svg'), svg, 'utf8');

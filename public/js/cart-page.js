@@ -33,6 +33,11 @@
         '<div class="inline"><a class="btn btn-outline btn-sm" href="/project.html?id=' + encodeURIComponent(project.id) + '">Открыть проект</a>' +
         '<a class="btn btn-ghost btn-sm" href="/export/' + encodeURIComponent(project.id) + '" target="_blank">Экспорт PDF</a></div></div>' +
         (rows || '<p class="muted mt-16">В этом проекте пока нет товаров.</p>') +
+        (items.length ? '<div class="mt-24"><h4>Каталог выбранных товаров</h4>' +
+          '<div class="grid grid-3 mt-16">' + items.map(function (item) {
+            var product = productMap[item.productId];
+            return product ? window.renderProductCard(product) : '';
+          }).join('') + '</div></div>' : '') +
         '<div class="total-row"><span>Итого по проекту</span><span>' + window.formatPrice(total) + '</span></div>' +
         '</section>';
     }).join('');
@@ -72,6 +77,11 @@
         return sum + (productMap[item.productId] ? productMap[item.productId].price * item.quantity : 0);
       }, 0);
       container.innerHTML = '<section class="card panel-lg"><h3>Без проекта (гостевой список)</h3>' + rows +
+        '<div class="mt-24"><h4>Каталог выбранных товаров</h4><div class="grid grid-3 mt-16">' +
+        items.map(function (item) {
+          var product = productMap[item.productId];
+          return product ? window.renderProductCard(product) : '';
+        }).join('') + '</div></div>' +
         '<div class="total-row"><span>Итого</span><span>' + window.formatPrice(total) + '</span></div></section>';
     });
   }

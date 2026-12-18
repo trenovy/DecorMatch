@@ -12,7 +12,7 @@
     <div class="container">
       <div class="section-head">
         <div><span class="eyebrow">Нейросеть</span><h2 class="mt-16">Ремонт комнаты в 3D</h2>
-          <p class="muted">Загрузите фото, опишите желания — получите идею и поверните комнату для просмотра.</p></div>
+          <p class="muted">Загрузите фото, опишите желания — получите идею и погрузитесь в созданный интерьер.</p></div>
         <a class="btn btn-outline" href="/index.html">К выбору сценария</a>
       </div>
 
@@ -40,29 +40,78 @@
 
         <div class="card panel-lg">
           <div class="inline" style="justify-content:space-between"><h3>3. Результат</h3>
-            <span class="badge badge-blue" id="ai-mode">Локальная генерация</span></div>
-          <div class="scene" id="scene">
-            <div class="scene-inner" id="scene-inner">
-              <div class="wall wall-back"></div><div class="wall wall-front"></div>
-              <div class="wall wall-left"></div><div class="wall wall-right"></div>
-              <div class="wall wall-floor"></div>
-              <div class="scene-furniture sofa"></div>
-              <div class="scene-furniture table"></div>
-              <div class="scene-furniture plant"></div>
-              <div class="scene-furniture lamp"></div>
-              <div class="scene-furniture artwork"></div>
-            </div>
+            <span class="badge badge-blue">AI visualization</span></div>
+
+          <div class="ai-pending" id="ai-pending">
+            <div class="ai-pending-ring"></div>
+            <strong>Готовим вашу комнату…</strong>
+            <span class="small muted">Анализируем пожелания, подбираем палитру и строим интерьер</span>
           </div>
-          <p class="hint center mt-16">Перетащите мышью или используйте стрелки ← →, чтобы повернуть комнату.</p>
-          <div class="inline mt-16"><button class="btn btn-outline btn-sm" id="ai-rotate-left">← Повернуть</button>
-            <button class="btn btn-outline btn-sm" id="ai-rotate-right">Повернуть →</button>
-            <button class="btn btn-ghost btn-sm" id="ai-reset">Сбросить</button></div>
-          <div id="ai-analysis" class="mt-24"></div>
-          <div id="ai-products" class="mt-16"></div>
+
+          <div class="hidden" id="ai-result">
+            <div id="ai-analysis"></div>
+            <div class="inline mt-16">
+              <button class="btn btn-primary" id="ai-immersive-open" type="button">Погрузиться в дизайн</button>
+              <button class="btn btn-outline" id="ai-save-open" type="button">Сохранить проект</button>
+            </div>
+            <div id="ai-products" class="mt-24"></div>
+          </div>
         </div>
       </div>
     </div>
   </main>
+
+  <!-- Полноэкранный режим результата -->
+  <div class="immersive hidden" id="ai-immersive" role="dialog" aria-label="3D-просмотр комнаты">
+    <div class="immersive-stage" id="immersive-stage">
+      <div class="immersive-layer" id="immersive-layer"></div>
+      <div class="immersive-vignette"></div>
+      <div class="immersive-top">
+        <div><span class="badge badge-blue">AI-дизайн</span><h2 id="immersive-title">Ваша комната</h2></div>
+        <button class="immersive-close" id="immersive-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="immersive-bottom">
+        <p class="small">Перетащите, чтобы осмотреться · колесо мыши — приближение</p>
+        <div class="inline">
+          <button class="btn btn-outline" id="immersive-left" type="button">←</button>
+          <button class="btn btn-outline" id="immersive-zoom-in" type="button">＋</button>
+          <button class="btn btn-outline" id="immersive-zoom-out" type="button">−</button>
+          <button class="btn btn-outline" id="immersive-right" type="button">→</button>
+          <button class="btn btn-primary" id="immersive-save" type="button">Сохранить проект</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Сохранение проекта -->
+  <div class="modal-backdrop" id="save-modal">
+    <div class="modal card">
+      <div class="modal-head"><h3>Сохранить проект</h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="save-modal">✕</button></div>
+      <form id="save-form">
+        <div class="field"><label for="save-name">Название проекта</label><input id="save-name" required></div>
+        <div class="field-row mt-16">
+          <div class="field"><label for="save-room">Помещение</label>
+            <select id="save-room">
+              <option value="living">Гостиная</option><option value="bedroom">Спальня</option>
+              <option value="kitchen">Кухня</option><option value="office">Кабинет</option>
+              <option value="bathroom">Ванная</option>
+            </select></div>
+          <div class="field"><label for="save-style">Стиль</label>
+            <select id="save-style">
+              <option value="scandinavian">Скандинавский</option><option value="loft">Лофт</option>
+              <option value="minimalism">Минимализм</option>
+            </select></div>
+        </div>
+        <div class="mt-16"><strong class="small">Выбранные товары</strong>
+          <div id="save-items" class="save-items mt-16"></div></div>
+        <div class="error-text hidden" id="save-error"></div>
+        <div class="inline mt-24"><button class="btn btn-primary" type="submit">Сохранить и открыть каталог покупок</button>
+          <button class="btn btn-outline" type="button" data-close-modal="save-modal">Отмена</button></div>
+      </form>
+    </div>
+  </div>
+
   <div id="site-footer"></div>
   <script src="/js/api.js"></script>
   <script src="/js/common.js"></script>
