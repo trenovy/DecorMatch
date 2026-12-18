@@ -1,0 +1,36 @@
+{
+  "name": "Тёплые коллекции",
+  "version": "1.0.0",
+  "description": "Контентный плагин: вазы и текстиль в тёплой палитре",
+  "author": "DecorMatch plugin developer",
+  "products": [
+    {
+      "id": "plugin-warm-vase",
+      "name": "Ваза керамическая Amber glow",
+      "category": "decor",
+      "categoryName": "Коллекция «Тёплые вечера»",
+      "styles": ["scandinavian", "minimalism"],
+      "color": "#c08d5f",
+      "colorName": "Янтарь",
+      "material": "Керамика",
+      "price": 2390,
+      "tags": ["ваза", "гостиная", "стол"],
+      "image": "/images/plugin-warm-vase.svg",
+      "url": "https://lemanapro.ru/catalogue/vazy/"
+    },
+    {
+      "id": "plugin-warm-plaid",
+      "name": "Плед хлопковый Warm sand",
+      "category": "decor",
+      "categoryName": "Коллекция «Тёплые вечера»",
+      "styles": ["scandinavian", "minimalism"],
+      "color": "#d8c9b2",
+      "colorName": "Песочный",
+      "material": "Хлопок",
+      "price": 2190,
+      "tags": ["плед", "гостиная", "диван"],
+      "image": "/images/plugin-warm-plaid.svg",
+      "url": "https://lemanapro.ru/catalogue/pledy/"
+    }
+  ]
+}

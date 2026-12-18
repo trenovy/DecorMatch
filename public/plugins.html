@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Плагины — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Расширения</span>
+          <h2 class="mt-16">Управление плагинами</h2>
+          <p>Устанавливайте контентные наборы товаров и расширяйте каталог без изменения ядра системы.</p>
+        </div>
+        <a class="btn btn-outline" href="/docs.html">Документация API</a>
+      </div>
+
+      <div class="project-layout">
+        <div>
+          <div class="card panel">
+            <h3>Установленные плагины</h3>
+            <div id="plugins-list" class="mt-16 stack">Загрузка…</div>
+          </div>
+
+          <div class="card panel mt-24">
+            <h3>Пример манифеста</h3>
+            <pre id="manifest-example">Загрузка…</pre>
+            <a class="btn btn-outline btn-sm mt-16" href="/examples/content-plugin.json" download>Скачать пример JSON</a>
+          </div>
+        </div>
+
+        <div class="card panel">
+          <h3>Установить плагин</h3>
+          <p class="small muted">Выберите JSON-файл манифеста или вставьте его содержимое.</p>
+          <div class="field mt-16"><label for="plugin-file">Файл манифеста</label><input type="file" id="plugin-file" accept=".json,application/json"></div>
+          <div class="field"><label for="plugin-json">Содержимое JSON</label><textarea id="plugin-json" rows="10" placeholder='{"name":"Моя коллекция","version":"1.0.0","products":[]}'></textarea></div>
+          <button class="btn btn-primary" id="install-btn" style="width:100%">Установить</button>
+          <div class="error-text hidden" id="plugin-error"></div>
+          <p class="hint mt-16">Система продолжит работать с базовым каталогом, если плагин отключён или удалён.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/plugins-page.js"></script>
+</body>
+</html>

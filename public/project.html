@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проект — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="section">
+    <div class="container">
+      <div class="inline" style="justify-content:space-between">
+        <a class="btn btn-ghost btn-sm" href="/projects.html">← Все проекты</a>
+        <span class="badge" id="project-source">Загрузка…</span>
+      </div>
+
+      <div class="section-head mt-16">
+        <div>
+          <span class="eyebrow">Сводка проекта</span>
+          <h2 class="mt-16" id="project-title">Проект</h2>
+          <p id="project-meta"></p>
+          <div class="swatches mt-16" id="project-palette"></div>
+        </div>
+        <div class="inline">
+          <button class="btn btn-outline" id="edit-btn">Редактировать</button>
+          <button class="btn btn-primary" id="export-btn">Экспорт в PDF</button>
+        </div>
+      </div>
+
+      <div class="project-layout">
+        <div class="card panel">
+          <h3>Список покупок</h3>
+          <div id="project-items" class="mt-16">Загрузка…</div>
+        </div>
+
+        <div class="card panel">
+          <h3>Параметры</h3>
+          <div class="stack mt-16">
+            <div><span class="muted small">Помещение</span><div id="detail-room">—</div></div>
+            <div><span class="muted small">Стиль</span><div id="detail-style">—</div></div>
+            <div><span class="muted small">Фото</span><div id="detail-photo">Не загружалось</div></div>
+            <div><span class="muted small">Товаров</span><div id="detail-count">0</div></div>
+          </div>
+          <div class="error-text hidden" id="project-error"></div>
+        </div>
+      </div>
+
+      <section class="mt-32">
+        <div class="section-head">
+          <div><h3>Рекомендации по стилю и палитре</h3><p class="muted">Показываем не более 20 товаров, ранжированных по релевантности.</p></div>
+          <button class="btn btn-outline" id="recommend-btn">Подобрать товары</button>
+        </div>
+        <div class="product-grid mt-16" id="recommendations"></div>
+        <div class="empty hidden mt-16" id="recommendations-empty">Рекомендации не найдены</div>
+      </section>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="edit-modal">
+    <div class="modal card">
+      <div class="modal-head"><h3>Редактировать проект</h3><button class="btn btn-ghost btn-sm" data-close-modal="edit-modal">✕</button></div>
+      <form id="edit-form">
+        <div class="field"><label for="edit-name">Название</label><input id="edit-name" required></div>
+        <div class="field-row">
+          <div class="field"><label for="edit-room">Помещение</label><select id="edit-room">
+            <option value="living">Гостиная</option><option value="bedroom">Спальня</option>
+            <option value="kitchen">Кухня</option><option value="office">Кабинет</option><option value="bathroom">Ванная</option>
+          </select></div>
+          <div class="field"><label for="edit-style">Стиль</label><select id="edit-style">
+            <option value="scandinavian">Скандинавский</option><option value="loft">Лофт</option><option value="minimalism">Минимализм</option>
+          </select></div>
+        </div>
+        <div class="field"><label for="edit-palette">Палитра (через запятую, например #e9e3d5,#b76b4a)</label><input id="edit-palette"></div>
+        <div class="error-text hidden" id="edit-error"></div>
+        <div class="inline mt-16"><button class="btn btn-primary" type="submit">Сохранить</button><button class="btn btn-outline" type="button" data-close-modal="edit-modal">Отмена</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/project-page.js"></script>
+</body>
+</html>

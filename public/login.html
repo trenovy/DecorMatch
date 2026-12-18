@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="auth-wrap">
+    <div class="card auth-card">
+      <div class="tabs">
+        <button type="button" class="active" data-tab="login">Вход</button>
+        <button type="button" data-tab="register">Регистрация</button>
+      </div>
+
+      <form id="login-form">
+        <h2>С возвращением</h2>
+        <p class="muted small">Войдите, чтобы сохранять проекты и подборки.</p>
+        <div class="field mt-24"><label for="login-email">Email</label><input type="email" id="login-email" required></div>
+        <div class="field"><label for="login-password">Пароль</label><input type="password" id="login-password" required></div>
+        <button class="btn btn-primary" style="width:100%" type="submit">Войти</button>
+        <p class="hint">Демо-администратор: admin@decormatch.ru / admin123</p>
+      </form>
+
+      <form id="register-form" class="hidden">
+        <h2>Создать аккаунт</h2>
+        <p class="muted small">Регистрация нужна только для сохранения проектов.</p>
+        <div class="field mt-24"><label for="reg-name">Имя</label><input type="text" id="reg-name"></div>
+        <div class="field"><label for="reg-email">Email</label><input type="email" id="reg-email" required></div>
+        <div class="field"><label for="reg-password">Пароль</label><input type="password" id="reg-password" required></div>
+        <div class="field"><label for="reg-confirm">Подтвердите пароль</label><input type="password" id="reg-confirm" required></div>
+        <button class="btn btn-primary" style="width:100%" type="submit">Зарегистрироваться</button>
+      </form>
+      <div class="error-text hidden" id="auth-error"></div>
+    </div>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/login-page.js"></script>
+</body>
+</html>

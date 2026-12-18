@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проекты — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Планирование</span>
+          <h2 class="mt-16">Мои проекты ремонта</h2>
+          <p>Создавайте проекты, фиксируйте стиль и палитру, собирайте список покупок с ценами.</p>
+        </div>
+        <button class="btn btn-primary" id="create-btn">+ Создать проект</button>
+      </div>
+
+      <div id="projects-list" class="grid grid-3"></div>
+      <div class="empty hidden" id="projects-empty">
+        <h3>Проектов пока нет</h3>
+        <p>Создайте первый проект или добавьте товары в гостевой список из каталога.</p>
+      </div>
+
+      <div class="mt-32" id="guest-section">
+        <h3>Гостевой список покупок</h3>
+        <p class="muted small">Работает без регистрации. При создании проекта товары будут перенесены в него.</p>
+        <div class="card panel mt-16" id="guest-items">Загрузка…</div>
+      </div>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="create-modal">
+    <div class="modal card">
+      <div class="modal-head"><h3>Новый проект</h3><button class="btn btn-ghost btn-sm" data-close-modal="create-modal">✕</button></div>
+      <form id="create-form">
+        <div class="field"><label for="project-name">Название проекта</label><input id="project-name" required placeholder="Например, гостиная в новой квартире"></div>
+        <div class="field-row">
+          <div class="field"><label for="project-room">Тип помещения</label>
+            <select id="project-room">
+              <option value="living">Гостиная</option><option value="bedroom">Спальня</option>
+              <option value="kitchen">Кухня</option><option value="office">Кабинет</option><option value="bathroom">Ванная</option>
+            </select>
+          </div>
+          <div class="field"><label for="project-style">Стиль интерьера</label>
+            <select id="project-style">
+              <option value="scandinavian">Скандинавский</option><option value="loft">Лофт</option><option value="minimalism">Минимализм</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label>Цветовая палитра</label>
+          <div class="inline" id="project-palette-options"></div>
+          <div class="swatches mt-16" id="project-palette-preview"></div>
+        </div>
+        <div class="error-text hidden" id="create-error"></div>
+        <div class="inline mt-16"><button class="btn btn-primary" type="submit">Создать проект</button><button class="btn btn-outline" type="button" data-close-modal="create-modal">Отмена</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/projects-page.js"></script>
+</body>
+</html>

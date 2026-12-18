@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="DecorMatch — подбор декора и предметов интерьера по фотографии помещения, цветовой палитре и стилю.">
+  <title>DecorMatch — подбор декора по фото помещения</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">Дизайн по вашей палитре</span>
+          <h1>Декор, который<br>подходит к вашей комнате</h1>
+          <p class="lead">Загрузите фотографию помещения — DecorMatch извлечёт цветовую палитру и подберёт товары из каталога Лемана ПРО по цвету, стилю и типу комнаты.</p>
+          <div class="hero-points">
+            <span><i class="dot"></i> Анализ фото в браузере</span>
+            <span><i class="dot"></i> До 20 рекомендаций за раз</span>
+            <span><i class="dot"></i> Без обязательной регистрации</span>
+          </div>
+          <div class="inline mt-32">
+            <a class="btn btn-primary" href="#upload">Начать подбор</a>
+            <a class="btn btn-outline" href="/catalog.html">Открыть каталог</a>
+          </div>
+        </div>
+
+        <div class="card panel-lg upload-card" id="upload">
+          <div class="inline" style="justify-content:space-between">
+            <h3>Шаг 1. Фото помещения</h3>
+            <span class="badge badge-green">Приватно</span>
+          </div>
+          <p class="small muted">Фотография обрабатывается локально и не сохраняется на сервере.</p>
+
+          <div class="upload-zone mt-16" id="drop-zone">
+            <div class="icon">📷</div>
+            <strong>Перетащите фото сюда</strong>
+            <small>или нажмите, чтобы выбрать файл · JPG, PNG, WEBP</small>
+          </div>
+          <input type="file" id="photo-input" accept="image/*" hidden>
+
+          <div id="preview" class="preview-row hidden">
+            <img id="preview-image" class="preview-img" alt="Предпросмотр помещения">
+            <div>
+              <strong>Палитра вашего интерьера</strong>
+              <div class="swatches" id="palette-swatches"></div>
+              <div class="hint" id="palette-hint">Можно выбрать готовую палитру ниже.</div>
+            </div>
+          </div>
+
+          <div class="mt-24">
+            <strong class="small">Или выберите готовую палитру</strong>
+            <div class="swatches mt-16" id="preset-palettes"></div>
+          </div>
+
+          <div class="field-row mt-24">
+            <div class="field">
+              <label for="style-select">Стиль интерьера</label>
+              <select id="style-select">
+                <option value="scandinavian">Скандинавский</option>
+                <option value="loft">Лофт</option>
+                <option value="minimalism">Минимализм</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="room-select">Помещение</label>
+              <select id="room-select">
+                <option value="living">Гостиная</option>
+                <option value="bedroom">Спальня</option>
+                <option value="kitchen">Кухня</option>
+                <option value="office">Кабинет</option>
+                <option value="bathroom">Ванная</option>
+              </select>
+            </div>
+          </div>
+
+          <button class="btn btn-primary" id="match-btn" style="width:100%">Подобрать товары →</button>
+          <div class="mt-16" id="catalog-status"></div>
+          <div class="error-text hidden" id="upload-error"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2>Всё для проекта в одном месте</h2>
+            <p>От цветовой палитры до списка покупок: система покрывает сценарии пользователя, администратора и разработчика плагинов из требований.</p>
+          </div>
+        </div>
+        <div class="grid grid-4">
+          <div class="feature"><div class="feature-icon">🎨</div><h3>Палитра из фото</h3><p>Автоматическое извлечение цветов с помощью кластеризации пикселей.</p></div>
+          <div class="feature"><div class="feature-icon">🛋️</div><h3>Каталог товаров</h3><p>Отделка, мебель и декор с фильтрацией по стилю, цвету и помещению.</p></div>
+          <div class="feature"><div class="feature-icon">🧩</div><h3>Плагины</h3><p>Подключайте контентные наборы товаров без изменения ядра системы.</p></div>
+          <div class="feature"><div class="feature-icon">📄</div><h3>Экспорт проекта</h3><p>Сводка, список покупок с ценами и печать в PDF через браузер.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" style="padding-top:0">
+      <div class="container">
+        <div class="grid grid-3">
+          <div class="card panel"><span class="badge badge-accent">01</span><h3 class="mt-16">Загрузите фото</h3><p class="muted">Достаточно одного снимка комнаты. Изображение остаётся в вашем браузере.</p></div>
+          <div class="card panel"><span class="badge badge-accent">02</span><h3 class="mt-16">Выберите стиль</h3><p class="muted">Система учитывает палитру, тип помещения и выбранный стиль.</p></div>
+          <div class="card panel"><span class="badge badge-accent">03</span><h3 class="mt-16">Соберите проект</h3><p class="muted">Добавляйте товары, считайте бюджет и экспортируйте подборку.</p></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/palette.js"></script>
+  <script src="/js/index-page.js"></script>
+</body>
+</html>

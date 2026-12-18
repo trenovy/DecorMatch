@@ -1,0 +1,14 @@
+{
+  "name": "decormatch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Модульная система подбора декора по фото с каталогом Лемана ПРО",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=6.0.0"
+  }
+}

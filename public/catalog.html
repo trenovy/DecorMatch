@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Каталог — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Каталог</span>
+          <h2 class="mt-16">Отделка, мебель и декор</h2>
+          <p id="source-status">Загружаем каталог…</p>
+        </div>
+        <a class="btn btn-outline" href="/index.html">Подбор по фото</a>
+      </div>
+
+      <div class="card toolbar">
+        <div class="field search">
+          <label for="q">Поиск</label>
+          <input type="search" id="q" placeholder="Например, ваза, дуб, обои">
+        </div>
+        <div class="field">
+          <label for="category">Категория</label>
+          <select id="category">
+            <option value="all">Все товары</option>
+            <option value="materials">Отделочные материалы</option>
+            <option value="furniture">Мебель</option>
+            <option value="decor">Декор</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="style">Стиль</label>
+          <select id="style">
+            <option value="all">Любой стиль</option>
+            <option value="scandinavian">Скандинавский</option>
+            <option value="loft">Лофт</option>
+            <option value="minimalism">Минимализм</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="room">Помещение</label>
+          <select id="room">
+            <option value="all">Любое</option>
+            <option value="living">Гостиная</option>
+            <option value="bedroom">Спальня</option>
+            <option value="kitchen">Кухня</option>
+            <option value="office">Кабинет</option>
+            <option value="bathroom">Ванная</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="active-project">Добавлять в</label>
+          <select id="active-project">
+            <option value="">Гостевой список</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" id="reset-btn">Сбросить</button>
+      </div>
+
+      <div class="card panel hidden" id="palette-bar">
+        <div class="inline" style="justify-content:space-between">
+          <div>
+            <strong>Рекомендации по вашей палитре</strong>
+            <div class="small muted" id="palette-caption"></div>
+          </div>
+          <div class="swatches" id="palette-dots"></div>
+        </div>
+      </div>
+
+      <div class="inline mt-24" style="justify-content:space-between">
+        <div class="muted small" id="result-count"></div>
+        <button class="btn btn-outline btn-sm" id="recommend-btn">✨ Показать рекомендации</button>
+      </div>
+
+      <div class="product-grid mt-16" id="products"></div>
+      <div class="empty hidden mt-16" id="empty">
+        <h3>Товары не найдены</h3>
+        <p>Попробуйте изменить фильтры или расширить поиск.</p>
+      </div>
+    </div>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/catalog-page.js"></script>
+</body>
+</html>

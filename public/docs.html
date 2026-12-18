@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Документация API — DecorMatch</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Для разработчиков</span>
+          <h2 class="mt-16">Документация API и плагинов</h2>
+          <p>Описание внутренних методов DecorMatch и подключения каталога Лемана ПРО через B2B API.</p>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card doc-block">
+          <h3>Подключение Лемана ПРО</h3>
+          <p class="muted">Сервер использует официальный B2B API. Токен хранится только на сервере в файле <code>.env</code> и не передаётся в браузер.</p>
+          <pre>LEMANAPRO_B2B_TOKEN=ваш_jwt_токен
+LEMANAPRO_B2B_BASE=https://api.lemanapro.ru
+LEMANAPRO_REGION_ID=34
+LEMANAPRO_PAGE_SIZE=150
+LEMANAPRO_PAGES=2</pre>
+          <p class="small muted mt-16">Метод каталога: <code>GET /b2bintegration-products/v1/products?page=1&amp;perPage=150</code>. Цены — <code>POST /b2bintegration/sale-prices/v1/sale-prices:search</code>.</p>
+          <p class="small muted">Официальная документация: <a href="https://developers.lemanapro.ru/" target="_blank" rel="noopener">developers.lemanapro.ru</a>. Без токена включается демо-каталог.</p>
+        </div>
+
+        <div class="card doc-block">
+          <h3>Жизненный цикл плагина</h3>
+          <p class="muted">Плагин — JSON-манифест с метаданными и необязательным набором товаров. Установка доступна авторизованному пользователю, администратору или разработчику.</p>
+          <pre>POST /api/plugins/install
+{
+  "manifest": {
+    "name": "Мои коллекции",
+    "version": "1.0.0",
+    "products": [...]
+  }
+}</pre>
+          <p class="small muted mt-16">Плагин не может напрямую менять ядро: только через API. При удалении плагина система продолжает работать с базовым каталогом.</p>
+        </div>
+      </div>
+
+      <div class="card doc-block mt-16">
+        <h3>Методы DecorMatch API</h3>
+        <div class="table-wrap mt-16">
+          <table><thead><tr><th>Метод</th><th>Путь</th><th>Описание</th></tr></thead><tbody id="api-endpoints"></tbody></table>
+        </div>
+      </div>
+
+      <div class="card doc-block mt-16">
+        <h3>Пример манифеста контентного плагина</h3>
+        <pre id="manifest-example">Загрузка…</pre>
+      </div>
+
+      <div class="grid grid-3 mt-16">
+        <div class="card panel"><h3>Пользователь</h3><p class="muted small">Регистрация, проекты, каталоги, рекомендации, список покупок, экспорт, установка контентного плагина.</p></div>
+        <div class="card panel"><h3>Администратор</h3><p class="muted small">Добавление, редактирование и удаление товаров, статистика каталога, обновление из API.</p></div>
+        <div class="card panel"><h3>Разработчик</h3><p class="muted small">Документация API, установка, отключение и удаление плагинов через Plugin Manager.</p></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/docs-page.js"></script>
+</body>
+</html>
