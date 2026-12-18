@@ -64,6 +64,7 @@ var state = null;
 var catalogCache = null;
 var refreshing = false;
 var refreshQueue = [];
+var sceneJobs = Object.create(null);
 
 /* ---------- Утилиты ---------- */
 
@@ -858,6 +859,7 @@ function handleProjects(req, res, pathname, body, query) {
       photoName: body.photoName || '',
       aiIdea: body.aiIdea || '',
       aiPrompt: body.aiPrompt || '',
+      scene: body.scene || null,
       items: Array.isArray(body.items) ? body.items.map(function (item) {
         return { productId: String(item.productId || ''), quantity: Number(item.quantity) || 1 };
       }).filter(function (item) { return !!item.productId; }) : [],
@@ -891,6 +893,7 @@ function handleProjects(req, res, pathname, body, query) {
       if (body.photoName != null) project.photoName = body.photoName;
       if (body.aiIdea != null) project.aiIdea = body.aiIdea;
       if (body.aiPrompt != null) project.aiPrompt = body.aiPrompt;
+      if (body.scene != null) project.scene = body.scene;
       project.updatedAt = new Date().toISOString();
       saveState();
       return sendJson(res, 200, { ok: true, project: project });
@@ -1189,6 +1192,221 @@ function handleSupport(req, res, pathname, body) {
   return true;
 }
 
+/* ---------- Арт-дирекшн и 360°-панорамы ---------- */
+
+var SCENE_STYLES = [
+  {
+    key: 'neon', catalogStyle: 'loft', name: 'Неоновая кинематографичная гостиная',
+    keys: ['неон', 'подсвет', 'вечер', 'кибер', 'synthwave', 'night'],
+    materials: 'тёмная матовая штукатурка, глянцевый ламинат, стекло, металл',
+    light: 'розовый и циановый LED-свет, мягкие отражения, низкий вечерний ключевой свет',
+    mood: ' драматичный современный кибер-ноар, атмосфера позднего города',
+    accents: 'подсветка ниш, светящиеся линии, стеклянный журнальный стол'
+  },
+  {
+    key: 'hermitage', catalogStyle: 'loft', name: 'Музейная классика в духе Эрмитажа',
+    keys: ['эрмитаж', 'классик', 'музей', 'золот', 'бордо', 'антик'],
+    materials: 'бордовый бархат, золочёный декор, паркет, античная бронза',
+    light: 'тёплый свет люстры, мягкие тени, золотые блики',
+    mood: 'торжественная музейная сцена, историческая глубина',
+    accents: 'картины в золочёных рамах, симметрия, парчовые шторы'
+  },
+  {
+    key: 'dopamine', catalogStyle: 'loft', name: 'Дофаминовая кинематографичная сцена',
+    keys: ['дофамин', 'ярк', 'весёл', 'коралл', 'цветн', 'радост'],
+    materials: 'коралловый велюр, лимонный текстиль, мятная отделка, светлое дерево',
+    light: 'солнечный день, тёплый ключевой свет, мягкие цветные рефлексы',
+    mood: 'жизнерадостное интерьерное кино, смелая палитра',
+    accents: 'цветные подушки, графический постер, крупные растения'
+  },
+  {
+    key: 'scandinavian', catalogStyle: 'scandinavian', name: 'Тёплый скандинавский минимализм',
+    keys: ['скандин', 'тёпл', 'светл', 'минимал', 'зелён', 'уют'],
+    materials: 'белёный дуб, лён, керамика, шерсть, матовая краска',
+    light: 'мягкий рассеянный дневной свет, тёплые 3000K акценты',
+    mood: 'спокойный уютный фильм о доме, воздух и тишина',
+    accents: 'растения, керамика, плед, деревянная мебель простой формы'
+  }
+];
+
+function normaliseSceneStyle(description) {
+  var text = String(description || '').toLowerCase();
+  for (var i = 0; i < SCENE_STYLES.length; i++) {
+    for (var j = 0; j < SCENE_STYLES[i].keys.length; j++) {
+      if (text.indexOf(SCENE_STYLES[i].keys[j]) !== -1) return SCENE_STYLES[i];
+    }
+  }
+  return {
+    key: 'cinematic', catalogStyle: 'loft', name: 'Кинематографичный интерьер',
+    materials: 'натуральные текстуры, матовые поверхности, выразительный текстиль',
+    light: 'сбалансированный ключевой свет, мягкий fill light, тёплые акценты',
+    mood: 'атмосфера интерактивного кино, глубокая светотень',
+    accents: 'авторский декор, живые растения, ткани и керамика'
+  };
+}
+
+function buildSceneArtDirection(body) {
+  var description = String(body.description || '').trim();
+  var meta = body.photoMeta || {};
+  var profile = normaliseSceneStyle(description);
+  var palette = Array.isArray(meta.palette) ? meta.palette.slice(0, 6) : [];
+  var brightness = Number(meta.brightness);
+  if (!isFinite(brightness)) brightness = 0.5;
+  var width = Number(meta.width) || 0;
+  var height = Number(meta.height) || 0;
+  var aspect = height ? width / height : 0;
+  var notes = Array.isArray(meta.structureNotes) ? meta.structureNotes.slice(0, 3) : [];
+
+  var unchanged = [
+    'геометрия комнаты и пропорции стен',
+    'положение потолка, пола и линии горизонта',
+    'расположение окон, дверей и встроенных элементов',
+    'компоновка и масштаб существующей мебели',
+    'исходная точка съёмки и поле зрения камеры'
+  ];
+
+  var brief = [
+    'Структурный референс: фото ' + (width && height ? width + '×' + height + ' (соотношение ' + aspect.toFixed(2) + ')' : 'загружено пользователем') +
+      '; сохраняем архитектуру, план и точку съёмки без перестановки стен и проёмов.',
+    'Камера: first-person на высоте глаз ~1.6 м, исходный угол обзора сохранён; недостающие направления достраиваются outpainting без параллакс-ошибок.',
+    'Материалы и палитра: ' + profile.materials + (palette.length ? '; опорные цвета фото ' + palette.join(', ') : '') + '.',
+    'Свет и атмосфера: ' + profile.light + '; ' + profile.mood + '. Средняя яркость референса ' + Math.round(brightness * 100) + '%.',
+    'Настроение и детали: ' + profile.accents + (description ? '; пожелание пользователя: «' + description + '»' : '') + '.'
+  ];
+
+  if (notes.length) brief[0] += ' Наблюдения по кадру: ' + notes.join('; ') + '.';
+
+  var positivePrompt = [
+    'Create a seamless 360-degree equirectangular panorama, exact 2:1 aspect ratio, full 360x180 spherical coverage, VR-ready, first-person human eye-level camera.',
+    'Use the uploaded room photo as a STRICT structural reference: keep room geometry, walls, ceiling, floor, window and door positions, built-ins, furniture layout, proportions and original camera viewpoint unless the user explicitly asks to change them.',
+    'Generation mode: image-to-image with ControlNet depth and lineart from the source photo, then outpainting of the unseen directions, then seam inpainting. Do not generate a random scene from text alone.',
+    'User vision: ' + (description || 'tasteful cinematic interior refresh') + '.',
+    'Art direction: ' + profile.name + '. Materials: ' + profile.materials + '. Lighting: ' + profile.light + '. Accents: ' + profile.accents + '.',
+    'Cinematic scene from an interactive movie: physically based materials, realistic global illumination, soft natural shadows, HDR, subtle lived-in narrative details, rich textures, believable depth, no people.',
+    'Seamless left-right and top-bottom edges, no visible camera, no parallax errors, no UI, no text, no watermark.'
+  ].join(' ');
+
+  var negativePrompt = [
+    'flat single-view image, not equirectangular, wrong aspect ratio, cropped room',
+    'changed wall positions, moved doors or windows, altered ceiling height, rearranged furniture, distorted proportions',
+    'different camera viewpoint, wide-angle distortion, impossible perspective, parallax errors',
+    'visible seams, hard left-right join, pinched poles, stretched floor or ceiling',
+    'cartoon, illustration, anime, low detail, blurry, noisy, artificial plastic materials',
+    'UI, captions, signs, watermark, logo, text, people, extra fingers, deformed objects'
+  ].join(', ');
+
+  return {
+    brief: brief,
+    positivePrompt: positivePrompt,
+    negativePrompt: negativePrompt,
+    unchangedElements: unchanged,
+    styleKey: profile.key,
+    styleName: profile.name,
+    catalogStyle: profile.catalogStyle,
+    palette: palette,
+    description: description,
+    generationMode: process.env.SCENE_PROVIDER_URL ? 'provider-image-to-image' : 'local-photo-outpaint',
+    providerAvailable: !!process.env.SCENE_PROVIDER_URL
+  };
+}
+
+function sceneJobLog(job, stage, message, level) {
+  var entry = {
+    stage: stage,
+    message: message,
+    level: level || 'info',
+    time: new Date().toISOString()
+  };
+  job.logs.push(entry);
+  job.stages.push(entry);
+  console.log('[scene] ' + job.id + ' [' + stage + '] ' + message);
+}
+
+function handleScene(req, res, pathname, body) {
+  if (pathname === '/api/scene/brief' && req.method === 'POST') {
+    var user = requireUser(req, res);
+    if (!user) return true;
+    var description = String(body.description || '').trim();
+    var photoMeta = body.photoMeta || {};
+    if (!description) {
+      sendJson(res, 400, { ok: false, error: 'Добавьте текстовое описание желаемого результата' });
+      return true;
+    }
+    if (!photoMeta || (!photoMeta.width && !(photoMeta.palette || []).length)) {
+      sendJson(res, 400, { ok: false, error: 'Сначала загрузите фото комнаты' });
+      return true;
+    }
+    var art = buildSceneArtDirection({ description: description, photoMeta: photoMeta });
+    console.log('[scene] art-direction для пользователя ' + user.id + ': ' + art.styleName);
+    return sendJson(res, 200, { ok: true, artDirection: art });
+  }
+
+  if (pathname === '/api/scene/jobs' && req.method === 'POST') {
+    var jobUser = requireUser(req, res);
+    if (!jobUser) return true;
+    var jobDescription = String(body.description || '').trim();
+    var jobMeta = body.photoMeta || {};
+    if (!jobDescription || (!jobMeta.width && !(jobMeta.palette || []).length)) {
+      return sendJson(res, 400, { ok: false, error: 'Нужны фото комнаты и описание' });
+    }
+    var jobArt = buildSceneArtDirection({ description: jobDescription, photoMeta: jobMeta });
+    var job = {
+      id: uid('scene'),
+      userId: jobUser.id,
+      status: 'queued',
+      description: jobDescription,
+      photoMeta: jobMeta,
+      artDirection: jobArt,
+      logs: [],
+      stages: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    sceneJobs[job.id] = job;
+    sceneJobLog(job, 'queued', 'Задача создана, арт-дирекшн сформирован');
+    return sendJson(res, 201, { ok: true, jobId: job.id, artDirection: jobArt });
+  }
+
+  var jobMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)$/);
+  if (jobMatch && req.method === 'GET') {
+    var readUser = requireUser(req, res);
+    if (!readUser) return true;
+    var existing = sceneJobs[decodeURIComponent(jobMatch[1])];
+    if (!existing || existing.userId !== readUser.id) {
+      return sendJson(res, 404, { ok: false, error: 'Задача не найдена' });
+    }
+    return sendJson(res, 200, { ok: true, job: existing });
+  }
+
+  var completeMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)\/complete$/);
+  if (completeMatch && req.method === 'POST') {
+    var completeUser = requireUser(req, res);
+    if (!completeUser) return true;
+    var completeJob = sceneJobs[decodeURIComponent(completeMatch[1])];
+    if (!completeJob || completeJob.userId !== completeUser.id) {
+      return sendJson(res, 404, { ok: false, error: 'Задача не найдена' });
+    }
+    var validation = body.validation || {};
+    completeJob.validation = validation;
+    completeJob.result = body.result || null;
+    completeJob.updatedAt = new Date().toISOString();
+    if (body.status === 'error' || !validation.ok) {
+      completeJob.status = 'error';
+      sceneJobLog(completeJob, 'error', body.error || 'Результат не прошёл валидацию: ' + (validation.reason || 'неизвестная причина'), 'error');
+    } else {
+      completeJob.status = 'ready';
+      sceneJobLog(completeJob, 'ready', 'Панорама ' + (validation.width || 0) + '×' + (validation.height || 0) +
+        ' принята: 2:1=' + validation.aspectOk + ', швы=' + validation.seamsOk + ', структура=' + validation.structureOk);
+    }
+    return sendJson(res, 200, { ok: completeJob.status !== 'error', job: completeJob });
+  }
+
+  if (pathname.indexOf('/api/scene/') === 0) {
+    return sendJson(res, 404, { ok: false, error: 'Scene API метод не найден' });
+  }
+  return null;
+}
+
 function handleApi(req, res, pathname, body, query) {
   var authResult = handleAuth(req, res, pathname, body);
   if (authResult !== null) return;
@@ -1198,6 +1416,7 @@ function handleApi(req, res, pathname, body, query) {
   if (handlePlugins(req, res, pathname, body) !== null) return;
   if (handleSupport(req, res, pathname, body) !== null) return;
   if (handleRecommendations(req, res, pathname, body, query) !== null) return;
+  if (handleScene(req, res, pathname, body) !== null) return;
   if (pathname === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
   }
