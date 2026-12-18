@@ -105,23 +105,66 @@ function checkPassword(user, password) {
 
 function defaults() {
   var admin = makePassword('admin123');
+  var user = makePassword('user123');
+  var developer = makePassword('dev123');
+  var now = new Date().toISOString();
   return {
-    users: [{
-      id: 'u-admin',
-      email: 'admin@decormatch.ru',
-      name: 'Администратор',
-      role: 'admin',
-      salt: admin.salt,
-      hash: admin.hash,
-      createdAt: new Date().toISOString()
-    }],
+    users: [
+      {
+        id: 'u-admin',
+        email: 'admin@decormatch.ru',
+        name: 'Администратор',
+        role: 'admin',
+        salt: admin.salt,
+        hash: admin.hash,
+        createdAt: now
+      },
+      {
+        id: 'u-user',
+        email: 'user@decormatch.ru',
+        name: 'Пользователь',
+        role: 'user',
+        salt: user.salt,
+        hash: user.hash,
+        createdAt: now
+      },
+      {
+        id: 'u-developer',
+        email: 'developer@decormatch.ru',
+        name: 'Разработчик',
+        role: 'developer',
+        salt: developer.salt,
+        hash: developer.hash,
+        createdAt: now
+      }
+    ],
     sessions: {},
     projects: [],
     customProducts: [],
     deletedProductIds: [],
     plugins: [],
+    supportMessages: [],
     counters: {}
   };
+}
+
+/* Демо-аккаунты должны существовать и в уже созданном data/db.json */
+function ensureDemoAccounts() {
+  var seeds = [
+    { id: 'u-admin', email: 'admin@decormatch.ru', name: 'Администратор', role: 'admin', password: 'admin123' },
+    { id: 'u-user', email: 'user@decormatch.ru', name: 'Пользователь', role: 'user', password: 'user123' },
+    { id: 'u-developer', email: 'developer@decormatch.ru', name: 'Разработчик', role: 'developer', password: 'dev123' }
+  ];
+  seeds.forEach(function (seed) {
+    var exists = state.users.some(function (u) { return u.email === seed.email; });
+    if (exists) return;
+    var pw = makePassword(seed.password);
+    state.users.push({
+      id: seed.id, email: seed.email, name: seed.name, role: seed.role,
+      salt: pw.salt, hash: pw.hash, createdAt: new Date().toISOString()
+    });
+  });
+  if (!Array.isArray(state.supportMessages)) state.supportMessages = [];
 }
 
 function loadState() {
@@ -140,6 +183,7 @@ function loadState() {
   });
   if (!state.sessions || typeof state.sessions !== 'object') state.sessions = {};
   if (!state.counters) state.counters = {};
+  ensureDemoAccounts();
   saveState();
 }
 
@@ -253,6 +297,16 @@ function requireAdmin(req, res) {
   if (!user) return null;
   if (user.role !== 'admin') {
     sendJson(res, 403, { ok: false, error: 'Доступ только для администратора' });
+    return null;
+  }
+  return user;
+}
+
+function requireDeveloper(req, res) {
+  var user = requireUser(req, res);
+  if (!user) return null;
+  if (user.role !== 'developer' && user.role !== 'admin') {
+    sendJson(res, 403, { ok: false, error: 'Доступ только для разработчика или администратора' });
     return null;
   }
   return user;
@@ -979,7 +1033,7 @@ function handlePlugins(req, res, pathname, body) {
   }
 
   if (pathname === '/api/plugins/install' && req.method === 'POST') {
-    if (!requireUser(req, res)) return true;
+    if (!requireDeveloper(req, res)) return true;
     var manifest = body.manifest || body;
     if (!manifest || !manifest.name || !manifest.version) {
       return sendJson(res, 400, { ok: false, error: 'Некорректный манифест: нужны name и version' });
@@ -1006,7 +1060,7 @@ function handlePlugins(req, res, pathname, body) {
 
   var match = pathname.match(/^\/api\/plugins\/([^/]+)$/);
   if (match) {
-    if (!requireUser(req, res)) return true;
+    if (!requireDeveloper(req, res)) return true;
     var id = decodeURIComponent(match[1]);
     var plugin = state.plugins.filter(function (p) { return p.id === id; })[0];
     if (!plugin) return sendJson(res, 404, { ok: false, error: 'Плагин не найден' });
@@ -1105,6 +1159,30 @@ function handleRecommendations(req, res, pathname, body, query) {
   return null;
 }
 
+function handleSupport(req, res, pathname, body) {
+  if (pathname !== '/api/support' || req.method !== 'POST') return null;
+  var user = requireUser(req, res);
+  if (!user) return true;
+  var message = String(body.message || '').trim();
+  var subject = String(body.subject || 'Общий вопрос').trim();
+  if (!message) {
+    sendJson(res, 400, { ok: false, error: 'Напишите сообщение' });
+    return true;
+  }
+  var ticket = {
+    id: uid('msg'),
+    userId: user.id,
+    email: user.email,
+    subject: subject,
+    message: message,
+    createdAt: new Date().toISOString()
+  };
+  state.supportMessages.push(ticket);
+  saveState();
+  sendJson(res, 201, { ok: true, ticket: ticket.id, message: 'Сообщение отправлено' });
+  return true;
+}
+
 function handleApi(req, res, pathname, body, query) {
   var authResult = handleAuth(req, res, pathname, body);
   if (authResult !== null) return;
@@ -1112,6 +1190,7 @@ function handleApi(req, res, pathname, body, query) {
   if (handleProjects(req, res, pathname, body, query) !== null) return;
   if (handleCatalog(req, res, pathname, body, query) !== null) return;
   if (handlePlugins(req, res, pathname, body) !== null) return;
+  if (handleSupport(req, res, pathname, body) !== null) return;
   if (handleRecommendations(req, res, pathname, body, query) !== null) return;
   if (pathname === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
@@ -1193,5 +1272,7 @@ var server = http.createServer(function (req, res) {
 server.listen(PORT, function () {
   console.log('DecorMatch запущен: http://localhost:' + PORT);
   console.log(config.token ? 'Интеграция с Лемана ПРО B2B API включена' : 'Демо-режим каталога (токен не задан)');
-  console.log('Демо-аккаунт администратора: admin@decormatch.ru / admin123');
+  console.log('Демо-аккаунты: пользователь user@decormatch.ru / user123');
+  console.log('              администратор admin@decormatch.ru / admin123');
+  console.log('              разработчик developer@decormatch.ru / dev123');
 });

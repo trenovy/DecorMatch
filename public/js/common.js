@@ -77,35 +77,120 @@
     if (el) el.classList.remove('open');
   };
 
-  var navItems = [
+  window.ROLE_LABELS = window.ROLE_LABELS || {
+    user: 'Пользователь', admin: 'Администратор', developer: 'Разработчик'
+  };
+
+  var baseNavItems = [
     { href: '/index.html', label: 'Главная', key: 'index' },
     { href: '/catalog.html', label: 'Каталог', key: 'catalog' },
     { href: '/projects.html', label: 'Проекты', key: 'projects' },
-    { href: '/plugins.html', label: 'Плагины', key: 'plugins' },
-    { href: '/docs.html', label: 'Документация', key: 'docs' }
+    { href: '/cart.html', label: 'Корзина', key: 'cart' }
   ];
+  var roleNavItems = {
+    user: [],
+    admin: [{ href: '/admin.html', label: 'Админка', key: 'admin' }],
+    developer: [
+      { href: '/plugins.html', label: 'Плагины', key: 'plugins' },
+      { href: '/docs.html', label: 'Документация', key: 'docs' }
+    ]
+  };
+
+  function logoHtml() {
+    return '<a class="logo" href="/index.html"><span class="logo-mark">D</span><span>Decor<span>Match</span></span></a>';
+  }
 
   function headerHtml(active) {
-    var links = navItems.map(function (item) {
+    var user = window.currentUser;
+    if (!user) {
+      return '<header class="site-header"><div class="container header-inner">' + logoHtml() +
+        '<nav class="nav"></nav><div class="header-actions">' +
+        '<a class="btn btn-primary btn-sm" href="/login.html">Войти в систему</a>' +
+        '</div></div></header>';
+    }
+    var items = baseNavItems.concat(roleNavItems[user.role] || []);
+    var links = items.map(function (item) {
       return '<a href="' + item.href + '" class="' + (item.key === active ? 'active' : '') + '">' + item.label + '</a>';
     }).join('');
-    var user = window.currentUser;
-    var actions = user
-      ? (user.role === 'admin' ? '<a class="btn btn-outline btn-sm" href="/admin.html">Админка</a>' : '') +
-        '<a class="btn btn-ghost btn-sm" href="/profile.html">' + escapeHtml(user.name) + '</a>'
-      : '<a class="btn btn-outline btn-sm" href="/login.html">Войти</a>';
-    return '<header class="site-header"><div class="container header-inner">' +
-      '<a class="logo" href="/index.html"><span class="logo-mark">D</span><span>Decor<span>Match</span></span></a>' +
+    var actions = '<span class="badge badge-blue">' + escapeHtml(window.ROLE_LABELS[user.role] || user.role) + '</span>' +
+      '<a class="btn btn-ghost btn-sm" href="/cabinet.html">' + escapeHtml(user.name) + '</a>' +
+      '<button class="btn btn-outline btn-sm" id="logout-btn">Выйти</button>';
+    return '<header class="site-header"><div class="container header-inner">' + logoHtml() +
       '<nav class="nav">' + links + '</nav>' +
       '<div class="header-actions">' + actions + '</div></div></header>';
   }
 
   function footerHtml() {
+    var user = window.currentUser;
     return '<footer class="site-footer"><div class="container footer-inner">' +
       '<div>© 2026 DecorMatch · Подбор декора по фотографии помещения</div>' +
-      '<div>Каталог: Лемана ПРО / демо-режим · <a href="/docs.html">API плагинов</a></div>' +
+      (user
+        ? '<div>Каталог: Лемана ПРО / демо-режим · <a href="/docs.html">API плагинов</a></div>'
+        : '<div>Войдите в систему, чтобы сохранять проекты и подборки</div>') +
       '</div></footer>';
   }
+
+  /* Кнопка техподдержки доступна только обычному пользователю */
+  function supportWidgetHtml() {
+    return '<button class="support-fab" id="support-fab" type="button" title="Техническая поддержка">?</button>' +
+      '<div class="modal-backdrop" id="support-modal"><div class="modal card">' +
+      '<div class="modal-head"><h3>Техническая поддержка</h3>' +
+      '<button class="btn btn-ghost btn-sm" data-close-modal="support-modal">✕</button></div>' +
+      '<p class="small muted">Опишите проблему — заявка сохранится в системе.</p>' +
+      '<form id="support-form">' +
+      '<div class="field"><label for="support-subject">Тема</label><select id="support-subject">' +
+      '<option>Подбор декора</option><option>Проект и корзина</option><option>Каталог и цены</option><option>Другое</option>' +
+      '</select></div>' +
+      '<div class="field"><label for="support-message">Сообщение</label><textarea id="support-message" rows="5" required placeholder="Что пошло не так?"></textarea></div>' +
+      '<div class="error-text hidden" id="support-error"></div>' +
+      '<div class="inline mt-16"><button class="btn btn-primary" type="submit">Отправить</button>' +
+      '<button class="btn btn-outline" type="button" data-close-modal="support-modal">Отмена</button></div>' +
+      '</form></div></div>';
+  }
+
+  window.updateSupportWidget = function () {
+    var old = document.getElementById('support-widget');
+    if (old) old.parentNode.removeChild(old);
+    var user = window.currentUser;
+    if (!user || user.role !== 'user') return;
+    var wrap = document.createElement('div');
+    wrap.id = 'support-widget';
+    wrap.innerHTML = supportWidgetHtml();
+    document.body.appendChild(wrap);
+    document.getElementById('support-fab').addEventListener('click', function () {
+      window.openModal('support-modal');
+    });
+    document.getElementById('support-form').addEventListener('submit', function (event) {
+      event.preventDefault();
+      var errorBox = document.getElementById('support-error');
+      errorBox.classList.add('hidden');
+      window.apiPost('/api/support', {
+        subject: document.getElementById('support-subject').value,
+        message: document.getElementById('support-message').value
+      }).then(function () {
+        window.closeModal('support-modal');
+        document.getElementById('support-form').reset();
+        window.toast('Заявка отправлена в поддержку');
+      }).catch(function (err) {
+        errorBox.textContent = err.message;
+        errorBox.classList.remove('hidden');
+      });
+    });
+  };
+
+  window.isMember = function () {
+    return !!(window.currentUser && window.currentUser.role !== 'developer' && window.currentUser.role !== 'admin');
+  };
+
+  window.requireMember = function () {
+    return window.loadCurrentUser().then(function (user) {
+      if (!user) {
+        window.location.replace('/login.html?next=' + encodeURIComponent(window.location.pathname + window.location.search));
+        return null;
+      }
+      return user;
+    });
+  };
 
   window.renderChrome = function (active) {
     window.__activeNav = active;
@@ -113,6 +198,16 @@
     var footer = document.getElementById('site-footer');
     if (header) header.innerHTML = headerHtml(active);
     if (footer) footer.innerHTML = footerHtml();
+    var logout = document.getElementById('logout-btn');
+    if (logout) {
+      logout.addEventListener('click', function () {
+        window.apiPost('/api/auth/logout').then(function () {
+          localStorage.removeItem('dm_active_project');
+          window.location.href = '/index.html';
+        });
+      });
+    }
+    window.updateSupportWidget();
   };
 
   window.loadCurrentUser = function () {
@@ -158,7 +253,7 @@
   window.addToProject = function (productId, quantity) {
     var qty = Number(quantity) || 1;
     var activeId = window.getActiveProjectId();
-    if (window.currentUser && activeId) {
+    if (window.isMember() && activeId) {
       return window.apiPost('/api/projects/' + encodeURIComponent(activeId) + '/items', {
         productId: productId, quantity: qty
       }).then(function () {

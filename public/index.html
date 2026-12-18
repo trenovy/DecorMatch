@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="DecorMatch — подбор декора и предметов интерьера по фотографии помещения, цветовой палитре и стилю.">
-  <title>DecorMatch — подбор декора по фото помещения</title>
+  <meta name="description" content="DecorMatch — подбор декора по фото, проекты ремонта и проектирование комнаты с помощью нейросети.">
+  <title>DecorMatch — декор и ремонт по вашей фотографии</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,23 +12,88 @@
 
   <main>
     <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <span class="eyebrow">Дизайн по вашей палитре</span>
-          <h1>Декор, который<br>подходит к вашей комнате</h1>
-          <p class="lead">Загрузите фотографию помещения — DecorMatch извлечёт цветовую палитру и подберёт товары из каталога Лемана ПРО по цвету, стилю и типу комнаты.</p>
-          <div class="hero-points">
-            <span><i class="dot"></i> Анализ фото в браузере</span>
-            <span><i class="dot"></i> До 20 рекомендаций за раз</span>
-            <span><i class="dot"></i> Без обязательной регистрации</span>
-          </div>
-          <div class="inline mt-32">
-            <a class="btn btn-primary" href="#upload">Начать подбор</a>
-            <a class="btn btn-outline" href="/catalog.html">Открыть каталог</a>
+      <div class="container" id="hero-content"></div>
+    </section>
+
+    <!-- Гостевой режим: описание приложения и карусель примеров -->
+    <section class="section hidden" id="guest-only">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">О приложении</span>
+            <h2 class="mt-16">Дизайн начинается с вашей фотографии</h2>
+            <p>DecorMatch помогает подобрать отделку, мебель и декор под уже существующий интерьер. Загрузите фото комнаты — приложение определит цветовую палитру и предложит товары из каталога по цвету, стилю и типу помещения. В личном кабинете можно собрать проект, посчитать бюджет, экспортировать список покупок и попробовать нейросеть для планирования ремонта.</p>
           </div>
         </div>
 
-        <div class="card panel-lg upload-card" id="upload">
+        <div class="section-head mt-24">
+          <div><h3>Примеры дизайна</h3><p class="muted">Листайте, чтобы посмотреть идеи оформления комнаты.</p></div>
+          <div class="inline"><button class="btn btn-outline btn-sm" id="carousel-prev" type="button">← Назад</button><button class="btn btn-outline btn-sm" id="carousel-next" type="button">Вперёд →</button></div>
+        </div>
+
+        <div class="carousel" id="design-carousel">
+          <div class="carousel-track" id="carousel-track">
+            <article class="carousel-slide">
+              <img src="/images/room-dopamine.svg" alt="Дофаминовая комната">
+              <div class="carousel-caption"><span class="badge badge-accent">01</span><h3>Дофаминовая комната</h3><p>Яркие коралловые, лимонные и мятные оттенки, которые поднимают настроение.</p></div>
+            </article>
+            <article class="carousel-slide">
+              <img src="/images/room-neon.svg" alt="Неоновая комната с подсветкой">
+              <div class="carousel-caption"><span class="badge badge-blue">02</span><h3>Неоновая комната с подсветкой</h3><p>Тёмный интерьер с розовым и голубым свечением — вечерняя атмосфера и акцентный свет.</p></div>
+            </article>
+            <article class="carousel-slide">
+              <img src="/images/room-hermitage.svg" alt="Декор в стиле Эрмитажа">
+              <div class="carousel-caption"><span class="badge">03</span><h3>Декор в стиле Эрмитажа</h3><p>Классическая симметрия, золочёный декор, глубокие бордовые стены и музейная картина.</p></div>
+            </article>
+          </div>
+          <div class="carousel-dots" id="carousel-dots"></div>
+        </div>
+
+        <div class="grid grid-4 mt-32">
+          <div class="feature"><div class="feature-icon">🎨</div><h3>Палитра из фото</h3><p>Цвета извлекаются в браузере и не загружаются на сервер.</p></div>
+          <div class="feature"><div class="feature-icon">🛋️</div><h3>Каталог</h3><p>Отделка, мебель и декор с фильтрами по стилю, цвету и помещению.</p></div>
+          <div class="feature"><div class="feature-icon">🧠</div><h3>Планирование ремонта</h3><p>Опишите желания текстом — нейросеть предложит идею и 3D-просмотр комнаты.</p></div>
+          <div class="feature"><div class="feature-icon">📄</div><h3>Проекты и экспорт</h3><p>Список покупок с ценами и печать в PDF через браузер.</p></div>
+        </div>
+
+        <div class="card panel center mt-32">
+          <h3>Готовы начать?</h3>
+          <p class="muted">Войдите в систему, чтобы сохранять проекты и пользоваться всеми функциями.</p>
+          <a class="btn btn-primary mt-16" href="/login.html">Войти в систему</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Авторизованный режим: выбор сценария -->
+    <section class="section hidden" id="member-only">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">Личный кабинет</span>
+            <h2 class="mt-16">Что хотите сделать?</h2>
+            <p>Выберите сценарий: подобрать готовые товары под фото или спроектировать ремонт с помощью нейросети.</p>
+          </div>
+          <a class="btn btn-outline" href="/cabinet.html">Мой кабинет</a>
+        </div>
+
+        <div class="grid grid-2">
+          <button class="choice-card" id="choose-photo" type="button">
+            <span class="choice-icon">📷</span>
+            <span class="badge badge-green">Готовые товары</span>
+            <h3>Подобрать декор под фото</h3>
+            <p>Загрузите фото комнаты — приложение извлечёт палитру и подберёт товары из каталога по цвету и стилю.</p>
+            <span class="choice-link">Начать подбор →</span>
+          </button>
+          <a class="choice-card" href="/ai-room.html">
+            <span class="choice-icon">🧠</span>
+            <span class="badge badge-blue">Нейросеть</span>
+            <h3>Сделать ремонт комнаты</h3>
+            <p>Загрузите фото и напишите, что хотите изменить. Нейросеть определит задачу и покажет 3D-идею, которую можно повернуть.</p>
+            <span class="choice-link">Открыть конструктор →</span>
+          </a>
+        </div>
+
+        <div class="card panel-lg upload-card hidden mt-24" id="upload">
           <div class="inline" style="justify-content:space-between">
             <h3>Шаг 1. Фото помещения</h3>
             <span class="badge badge-green">Приватно</span>
@@ -84,28 +149,11 @@
       </div>
     </section>
 
-    <section class="section">
-      <div class="container">
-        <div class="section-head">
-          <div>
-            <h2>Всё для проекта в одном месте</h2>
-            <p>От цветовой палитры до списка покупок: система покрывает сценарии пользователя, администратора и разработчика плагинов из требований.</p>
-          </div>
-        </div>
-        <div class="grid grid-4">
-          <div class="feature"><div class="feature-icon">🎨</div><h3>Палитра из фото</h3><p>Автоматическое извлечение цветов с помощью кластеризации пикселей.</p></div>
-          <div class="feature"><div class="feature-icon">🛋️</div><h3>Каталог товаров</h3><p>Отделка, мебель и декор с фильтрацией по стилю, цвету и помещению.</p></div>
-          <div class="feature"><div class="feature-icon">🧩</div><h3>Плагины</h3><p>Подключайте контентные наборы товаров без изменения ядра системы.</p></div>
-          <div class="feature"><div class="feature-icon">📄</div><h3>Экспорт проекта</h3><p>Сводка, список покупок с ценами и печать в PDF через браузер.</p></div>
-        </div>
-      </div>
-    </section>
-
     <section class="section" style="padding-top:0">
       <div class="container">
         <div class="grid grid-3">
           <div class="card panel"><span class="badge badge-accent">01</span><h3 class="mt-16">Загрузите фото</h3><p class="muted">Достаточно одного снимка комнаты. Изображение остаётся в вашем браузере.</p></div>
-          <div class="card panel"><span class="badge badge-accent">02</span><h3 class="mt-16">Выберите стиль</h3><p class="muted">Система учитывает палитру, тип помещения и выбранный стиль.</p></div>
+          <div class="card panel"><span class="badge badge-accent">02</span><h3 class="mt-16">Опишите задачу</h3><p class="muted">Выберите стиль для подбора товаров или напишите пожелания для нейросети.</p></div>
           <div class="card panel"><span class="badge badge-accent">03</span><h3 class="mt-16">Соберите проект</h3><p class="muted">Добавляйте товары, считайте бюджет и экспортируйте подборку.</p></div>
         </div>
       </div>

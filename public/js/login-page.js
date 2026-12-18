@@ -5,7 +5,27 @@
   var errorBox = document.getElementById('auth-error');
   var loginForm = document.getElementById('login-form');
   var registerForm = document.getElementById('register-form');
-  var next = window.getQuery('next') || '/projects.html';
+  var next = window.getQuery('next') || '/cabinet.html';
+
+  function applyDemo(email, password) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (tab) {
+      tab.classList.toggle('active', tab.getAttribute('data-tab') === 'login');
+    });
+    loginForm.classList.remove('hidden');
+    registerForm.classList.add('hidden');
+    document.getElementById('login-email').value = email;
+    document.getElementById('login-password').value = password;
+    errorBox.classList.add('hidden');
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.demo-account'), function (row) {
+    row.addEventListener('click', function () {
+      applyDemo(row.getAttribute('data-email'), row.getAttribute('data-password'));
+    });
+  });
+  document.getElementById('fill-user').addEventListener('click', function () {
+    applyDemo('user@decormatch.ru', 'user123');
+  });
 
   Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (tab) {
     tab.addEventListener('click', function () {
