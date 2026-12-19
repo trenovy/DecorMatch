@@ -12,22 +12,66 @@
     <div class="container">
       <div class="section-head">
         <div><span class="eyebrow">Нейросеть</span><h2 class="mt-16">Ремонт комнаты в 3D</h2>
-          <p class="muted">Загрузите фото, опишите желания — получите идею и погрузитесь в созданный интерьер.</p></div>
+          <p class="muted">Задайте размеры и расположение двери с окном — получите чертёж, идею и интерактивную 3D-визуализацию.</p></div>
         <a class="btn btn-outline" href="/index.html">К выбору сценария</a>
       </div>
 
       <div class="ai-grid mt-24">
         <div class="card panel-lg">
-          <h3>1. Исходное фото</h3>
-          <div class="upload-zone mt-16" id="ai-drop">
-            <div class="icon">📷</div><strong>Перетащите фото комнаты</strong>
-            <small>или нажмите, чтобы выбрать · фото остаётся в браузере</small>
+          <h3>1. Параметры комнаты</h3>
+          <div class="field-row mt-16">
+            <div class="field">
+              <label for="room-type">Помещение</label>
+              <select id="room-type">
+                <option value="living">Гостиная</option><option value="bedroom">Спальня</option>
+                <option value="kitchen">Кухня</option><option value="office">Кабинет</option>
+                <option value="bathroom">Ванная</option>
+              </select>
+            </div>
+            <div class="field"><label for="room-length">Длина, м</label><input id="room-length" type="number" min="1.5" max="20" step="0.1" value="5"></div>
+            <div class="field"><label for="room-width">Ширина, м</label><input id="room-width" type="number" min="1.5" max="20" step="0.1" value="4"></div>
+            <div class="field"><label for="room-height">Высота, м</label><input id="room-height" type="number" min="2" max="6" step="0.1" value="2.7"></div>
           </div>
-          <input type="file" id="ai-file" accept="image/*" hidden>
-          <img id="ai-source" class="preview-img hidden mt-16" alt="Фото комнаты">
 
-          <h3 class="mt-24">2. Что хотите изменить?</h3>
-          <textarea id="ai-prompt" rows="4" placeholder="Например: тёплый скандинавский стиль, зелёный диван, тёплый свет и растения"></textarea>
+          <div class="opening-block mt-24">
+            <strong class="small">Дверь</strong>
+            <div class="field-row mt-8">
+              <div class="field"><label for="door-wall"> Стена</label>
+                <select id="door-wall">
+                  <option value="north">Северная</option><option value="east">Восточная</option>
+                  <option value="south" selected>Южная</option><option value="west">Западная</option>
+                </select></div>
+              <div class="field"><label for="door-offset">Отступ от угла, м</label><input id="door-offset" type="number" min="0" max="19" step="0.1" value="2"></div>
+              <div class="field"><label for="door-width">Ширина, м</label><input id="door-width" type="number" min="0.6" max="1.5" step="0.05" value="0.9"></div>
+              <div class="field"><label for="door-height">Высота, м</label><input id="door-height" type="number" min="1.8" max="2.4" step="0.05" value="2.1"></div>
+            </div>
+          </div>
+
+          <div class="opening-block mt-16">
+            <div class="inline" style="justify-content:space-between">
+              <strong class="small">Окно</strong>
+              <label class="inline small"><input type="checkbox" id="window-enabled" checked> Есть окно</label>
+            </div>
+            <div class="field-row mt-8" id="window-fields">
+              <div class="field"><label for="window-wall"> Стена</label>
+                <select id="window-wall">
+                  <option value="north" selected>Северная</option><option value="east">Восточная</option>
+                  <option value="south">Южная</option><option value="west">Западная</option>
+                </select></div>
+              <div class="field"><label for="window-offset">Отступ от угла, м</label><input id="window-offset" type="number" min="0" max="19" step="0.1" value="1.6"></div>
+              <div class="field"><label for="window-width">Ширина, м</label><input id="window-width" type="number" min="0.5" max="3.5" step="0.1" value="1.8"></div>
+              <div class="field"><label for="window-height">Высота, м</label><input id="window-height" type="number" min="0.6" max="2.4" step="0.1" value="1.4"></div>
+              <div class="field"><label for="window-sill">Подоконник, м</label><input id="window-sill" type="number" min="0.2" max="3" step="0.1" value="0.8"></div>
+            </div>
+          </div>
+
+          <h4 class="mt-24">Чертёж помещения</h4>
+          <canvas id="blueprint-canvas" class="blueprint-canvas mt-8" aria-label="План комнаты с дверью и окном"></canvas>
+          <div class="small muted mt-8" id="room-hint">Отступ отсчитывается от левого края стены на чертеже.</div>
+          <div class="error-text hidden mt-8" id="room-error"></div>
+
+          <h3 class="mt-24">2. Идея для генерации</h3>
+          <textarea id="ai-prompt" rows="3" placeholder="Например: тёплый скандинавский стиль, мягкий свет и живые растения"></textarea>
           <div class="chips mt-16" id="ai-examples">
             <button class="chip chip-btn" type="button">неоновая подсветка</button>
             <button class="chip chip-btn" type="button">тёплый минимализм</button>
@@ -36,28 +80,33 @@
           </div>
           <button class="btn btn-primary mt-24" id="ai-generate" style="width:100%">Сгенерировать 3D-идею</button>
           <div class="scene-stage-list mt-16" id="scene-stages" aria-label="Этапы генерации">
-            <span class="scene-stage" data-stage="upload">Фото</span>
+            <span class="scene-stage" data-stage="blueprint">Чертёж</span>
             <span class="scene-stage" data-stage="analysis">Анализ</span>
             <span class="scene-stage" data-stage="generation">Генерация</span>
-            <span class="scene-stage" data-stage="seams">Швы</span>
+            <span class="scene-stage" data-stage="review">Проверка</span>
             <span class="scene-stage" data-stage="ready">Готово</span>
           </div>
-          <div class="small muted mt-8" id="scene-status">Загрузите фото и опишите пожелания</div>
+          <div class="small muted mt-8" id="scene-status">Заполните параметры и опишите желаемый результат</div>
           <div class="error-text hidden mt-16" id="scene-error"></div>
         </div>
 
         <div class="card panel-lg">
           <div class="inline" style="justify-content:space-between"><h3>3. Результат</h3>
-            <span class="badge badge-blue">AI visualization</span></div>
+            <span class="badge badge-blue">3D visualization</span></div>
 
           <div class="ai-pending" id="ai-pending">
             <div class="ai-pending-ring"></div>
             <strong>Готовим вашу комнату…</strong>
-            <span class="small muted">Анализируем пожелания, подбираем палитру и строим интерьер</span>
+            <span class="small muted">Строим чертёж, подбираем идею и расставляем товары</span>
           </div>
 
           <div class="hidden" id="ai-result">
             <div id="ai-analysis"></div>
+            <div class="room-preview mt-16" id="room-preview"></div>
+            <div class="inline mt-8" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span class="small muted" id="preview-hint">Перетащите, чтобы повернуть модель · колесо — масштаб</span>
+              <button class="btn btn-outline btn-sm" id="preview-mode" type="button">Вид изнутри</button>
+            </div>
             <div class="scene-report mt-16">
               <div id="scene-brief" class="scene-brief"></div>
               <details class="scene-details mt-16">
@@ -67,7 +116,7 @@
               <div id="scene-validation" class="scene-validation mt-16"></div>
             </div>
             <div class="inline mt-16">
-              <button class="btn btn-primary" id="ai-immersive-open" type="button">Погрузиться в 360°</button>
+              <button class="btn btn-primary" id="ai-immersive-open" type="button">Открыть 3D на весь экран</button>
               <button class="btn btn-outline" id="ai-save-open" type="button">Сохранить проект</button>
             </div>
             <div id="ai-products" class="mt-24"></div>
@@ -77,23 +126,25 @@
     </div>
   </main>
 
-  <!-- Полноэкранный режим результата -->
+  <!-- Полноэкранный 3D-просмотр -->
   <div class="immersive hidden" id="ai-immersive" role="dialog" aria-label="3D-просмотр комнаты">
     <div class="immersive-stage" id="immersive-stage">
-      <div class="immersive-layer" id="immersive-layer"></div>
+      <div class="immersive-layer hidden" id="immersive-layer"></div>
+      <div class="room-preview immersive-preview" id="room3d-container"></div>
       <video id="happy-video" class="happy-video hidden" playsinline autoplay muted></video>
       <div class="immersive-vignette"></div>
       <div class="immersive-top">
-        <div><span class="badge badge-blue" id="immersive-badge">360° панорама</span><h2 id="immersive-title">Ваша комната</h2></div>
+        <div><span class="badge badge-blue" id="immersive-badge">3D-визуализация</span><h2 id="immersive-title">Ваша комната</h2></div>
         <button class="immersive-close" id="immersive-close" type="button" aria-label="Закрыть">✕</button>
       </div>
       <div class="immersive-bottom">
-        <p class="small" id="immersive-hint">Перетащите, чтобы осмотреться · колесо мыши — приближение</p>
+        <p class="small" id="immersive-hint">Перетащите, чтобы повернуть · колесо мыши — приближение</p>
         <div class="inline">
           <button class="btn btn-outline" id="immersive-left" type="button">←</button>
           <button class="btn btn-outline" id="immersive-zoom-in" type="button">＋</button>
           <button class="btn btn-outline" id="immersive-zoom-out" type="button">−</button>
           <button class="btn btn-outline" id="immersive-right" type="button">→</button>
+          <button class="btn btn-outline" id="immersive-mode" type="button">Вид изнутри</button>
           <button class="btn btn-primary" id="immersive-save" type="button">Сохранить проект</button>
         </div>
       </div>
@@ -123,7 +174,7 @@
         <div class="mt-16"><strong class="small">Выбранные товары</strong>
           <div id="save-items" class="save-items mt-16"></div></div>
         <div class="error-text hidden" id="save-error"></div>
-        <div class="inline mt-24"><button class="btn btn-primary" type="submit">Сохранить и открыть каталог покупок</button>
+        <div class="inline mt-24"><button class="btn btn-primary" type="submit">Сохранить и открыть корзину</button>
           <button class="btn btn-outline" type="button" data-close-modal="save-modal">Отмена</button></div>
       </form>
     </div>
@@ -132,8 +183,8 @@
   <div id="site-footer"></div>
   <script src="/js/api.js"></script>
   <script src="/js/common.js"></script>
-  <script src="/js/scene-pipeline.js"></script>
-  <script src="/js/pano-viewer.js"></script>
+  <script src="/js/room-blueprint.js"></script>
+  <script src="/js/room-3d.js"></script>
   <script src="/js/ai-room-page.js"></script>
 </body>
 </html>

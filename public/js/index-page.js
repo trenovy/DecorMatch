@@ -14,14 +14,14 @@
     return '<div class="hero-grid"><div>' +
       '<span class="eyebrow">Дизайн по вашей палитре</span>' +
       '<h1>Декор, который<br>подходит к вашей комнате</h1>' +
-      '<p class="lead">DecorMatch помогает подобрать декор-украшения по фотографии помещения: вазы, светильники, часы, картины и зеркала. Проекты, список покупок и 3D-идеи ремонта — в личном кабинете.</p>' +
+      '<p class="lead">DecorMatch помогает подобрать декор-украшения по фотографии помещения: вазы, светильники, часы, картины и зеркала. Проекты, список покупок и 3D-планирование по размерам комнаты — в личном кабинете.</p>' +
       '<div class="hero-points"><span><i class="dot"></i> Анализ фото в браузере</span>' +
-      '<span><i class="dot"></i> До 20 рекомендаций</span><span><i class="dot"></i> Проекты и экспорт в PDF</span></div>' +
+      '<span><i class="dot"></i> 3D-чертёж по размерам комнаты</span><span><i class="dot"></i> Проекты и экспорт в PDF</span></div>' +
       '<div class="inline mt-32"><a class="btn btn-primary" href="/login.html">Войти в систему</a></div>' +
       '</div><div class="card panel-lg"><h3>Как это работает</h3>' +
       '<div class="stack mt-16">' +
       '<div class="inline"><span class="badge badge-accent">01</span><span class="muted">Загрузите фото комнаты</span></div>' +
-      '<div class="inline"><span class="badge badge-accent">02</span><span class="muted">Выберите товары или опишите ремонт</span></div>' +
+      '<div class="inline"><span class="badge badge-accent">02</span><span class="muted">Подберите товары или задайте чертёж комнаты</span></div>' +
       '<div class="inline"><span class="badge badge-accent">03</span><span class="muted">Сохраните проект и список покупок</span></div>' +
       '</div><div class="swatches mt-24">' +
       ['#e9e3d5', '#b76b4a', '#a8b5a0', '#353535'].map(function (c) {
@@ -33,7 +33,7 @@
     return '<div class="hero-grid"><div>' +
       '<span class="eyebrow">С возвращением</span>' +
       '<h1>Здравствуйте,<br>' + window.escapeHtml(user.name) + '</h1>' +
-      '<p class="lead">Выберите, что сделать сегодня: подобрать декор под фотографию или спроектировать ремонт с помощью нейросети и посмотреть комнату в 3D.</p>' +
+      '<p class="lead">Выберите, что сделать сегодня: подобрать декор под фотографию или задать размеры комнаты и посмотреть 3D-идею ремонта.</p>' +
       '<div class="inline mt-32"><a class="btn btn-primary" href="#member-only">Выбрать сценарий</a>' +
       '<a class="btn btn-outline" href="/cabinet.html">Личный кабинет</a></div>' +
       '</div><div class="card panel-lg"><h3>Быстрый доступ</h3>' +

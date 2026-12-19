@@ -9,8 +9,8 @@
   });
 
   var sceneError = document.getElementById('scene-error');
-  var sceneStatus = document.getElementById('scene-status');
-  var sourceImage = document.getElementById('ai-source');
+  var roomError = document.getElementById('room-error');
+  var roomType = document.getElementById('room-type');
   var promptInput = document.getElementById('ai-prompt');
   var analysisBox = document.getElementById('ai-analysis');
   var sceneBrief = document.getElementById('scene-brief');
@@ -20,41 +20,46 @@
   var pending = document.getElementById('ai-pending');
   var resultBox = document.getElementById('ai-result');
   var immersive = document.getElementById('ai-immersive');
-  var stage = document.getElementById('immersive-stage');
   var layer = document.getElementById('immersive-layer');
   var video = document.getElementById('happy-video');
   var immersiveBadge = document.getElementById('immersive-badge');
   var immersiveHint = document.getElementById('immersive-hint');
   var generateButton = document.getElementById('ai-generate');
+  var blueprintCanvas = document.getElementById('blueprint-canvas');
+  var previewContainer = document.getElementById('room-preview');
+  var immersiveContainer = document.getElementById('room3d-container');
+
+  var roomFields = ['room-type', 'room-length', 'room-width', 'room-height',
+    'door-wall', 'door-offset', 'door-width', 'door-height',
+    'window-wall', 'window-offset', 'window-width', 'window-height', 'window-sill'];
 
   var selectedIds = {};
   var lastProducts = {};
   var lastResult = null;
-  var photoName = '';
-  var photoMeta = null;
-  var photoDataUrl = '';
+  var roomSpec = null;
+  var artDirection = null;
+  var slots = [];
   var currentJob = null;
   var pollTimer = 0;
-  var panoViewer = null;
+  var previewViewer = null;
+  var immersiveViewer = null;
   var happyTravel = null;
   var happyUnsubscribers = [];
   var generating = false;
 
   function escape(value) { return window.escapeHtml(value); }
-
   function showError(element, message) {
     element.textContent = message;
     element.classList.remove('hidden');
   }
-
   function hideError(element) { element.classList.add('hidden'); }
 
   function setStage(name, state, message) {
-    var chips = document.querySelectorAll('#scene-stages .scene-stage');
-    Array.prototype.forEach.call(chips, function (chip) {
+    var order = ['blueprint', 'analysis', 'generation', 'review', 'ready'];
+    Array.prototype.forEach.call(document.querySelectorAll('#scene-stages .scene-stage'), function (chip) {
       chip.classList.remove('active', 'done', 'error');
-      var order = ['upload', 'analysis', 'generation', 'seams', 'ready'];
-      if (order.indexOf(chip.getAttribute('data-stage')) <= order.indexOf(name) && state !== 'error' && state !== 'active') {
+      var stageName = chip.getAttribute('data-stage');
+      if (order.indexOf(stageName) <= order.indexOf(name) && state !== 'error' && state !== 'active') {
         chip.classList.add('done');
       }
     });
@@ -63,7 +68,7 @@
       current.classList.remove('done');
       current.classList.add(state === 'error' ? 'error' : state === 'active' ? 'active' : 'done');
     }
-    if (message) sceneStatus.textContent = message;
+    if (message) document.getElementById('scene-status').textContent = message;
   }
 
   function resetStages() {
@@ -72,79 +77,59 @@
     });
   }
 
-  function publicPhotoMeta() {
-    if (!photoMeta) return {};
-    var copy = {};
-    Object.keys(photoMeta).forEach(function (key) {
-      if (key !== 'dataUrl' && key !== 'blob') copy[key] = photoMeta[key];
+  /* ---------- Чертёж по параметрам комнаты ---------- */
+
+  function readRoomSpec() {
+    return {
+      roomType: roomType.value,
+      length: document.getElementById('room-length').value,
+      width: document.getElementById('room-width').value,
+      height: document.getElementById('room-height').value,
+      door: {
+        wall: document.getElementById('door-wall').value,
+        offset: document.getElementById('door-offset').value,
+        width: document.getElementById('door-width').value,
+        height: document.getElementById('door-height').value
+      },
+      window: {
+        enabled: document.getElementById('window-enabled').checked,
+        wall: document.getElementById('window-wall').value,
+        offset: document.getElementById('window-offset').value,
+        width: document.getElementById('window-width').value,
+        height: document.getElementById('window-height').value,
+        sill: document.getElementById('window-sill').value
+      }
+    };
+  }
+
+  function refreshBlueprint() {
+    roomSpec = window.RoomBlueprint.normalise(readRoomSpec());
+    var error = window.RoomBlueprint.validate(roomSpec);
+    document.getElementById('window-fields').style.opacity = roomSpec.window.enabled ? '1' : '0.5';
+    Array.prototype.forEach.call(document.querySelectorAll('#window-fields input, #window-fields select'), function (field) {
+      field.disabled = !roomSpec.window.enabled;
     });
-    return copy;
+    if (error) showError(roomError, error);
+    else hideError(roomError);
+    window.RoomBlueprint.draw(blueprintCanvas, roomSpec);
+    return !error;
   }
 
-  function makeThumbnail(dataUrl) {
-    if (!dataUrl) return Promise.resolve('');
-    return window.ScenePipeline.loadImage(dataUrl).then(function (image) {
-      var canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 320;
-      var ctx = canvas.getContext('2d');
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/jpeg', 0.68);
-    }).catch(function () { return ''; });
-  }
-
-  function clearPoll() {
-    if (pollTimer) {
-      window.clearTimeout(pollTimer);
-      pollTimer = 0;
-    }
-  }
-
-  function schedulePoll(jobId, delay) {
-    clearPoll();
-    pollTimer = window.setTimeout(function () { pollJob(jobId); }, delay || 1600);
-  }
-
-  /* ---------- Загрузка фото ---------- */
-
-  var drop = document.getElementById('ai-drop');
-  var fileInput = document.getElementById('ai-file');
-  drop.addEventListener('click', function () { fileInput.click(); });
-  fileInput.addEventListener('change', function () { loadPhoto(fileInput.files[0]); });
-  ['dragenter', 'dragover'].forEach(function (type) {
-    drop.addEventListener(type, function (event) { event.preventDefault(); drop.classList.add('drag'); });
+  roomFields.forEach(function (id) {
+    document.getElementById(id).addEventListener('input', refreshBlueprint);
+    document.getElementById(id).addEventListener('change', refreshBlueprint);
   });
-  ['dragleave', 'drop'].forEach(function (type) {
-    drop.addEventListener(type, function (event) { event.preventDefault(); drop.classList.remove('drag'); });
-  });
-  drop.addEventListener('drop', function (event) {
-    loadPhoto(event.dataTransfer && event.dataTransfer.files[0]);
-  });
-
-  function loadPhoto(file) {
-    if (!file) return;
-    hideError(sceneError);
-    setStage('upload', 'active', 'Анализируем загруженное фото…');
-    window.ScenePipeline.analysePhoto(file).then(function (meta) {
-      photoMeta = meta;
-      photoDataUrl = meta.dataUrl;
-      photoName = meta.photoName;
-      sourceImage.src = meta.dataUrl;
-      sourceImage.classList.remove('hidden');
-      setStage('upload', 'done', 'Фото ' + meta.width + '×' + meta.height + ' загружено, структура зафиксирована');
-    }).catch(function (error) {
-      setStage('upload', 'error', 'Не удалось прочитать фото');
-      showError(sceneError, error.message || 'Выберите фото комнаты');
-    });
-  }
+  document.getElementById('window-enabled').addEventListener('change', refreshBlueprint);
+  window.addEventListener('resize', function () { if (roomSpec) window.RoomBlueprint.draw(blueprintCanvas, roomSpec); });
 
   Array.prototype.forEach.call(document.querySelectorAll('#ai-examples .chip-btn'), function (button) {
     button.addEventListener('click', function () { promptInput.value = button.textContent; });
   });
 
-  /* ---------- Арт-дирекшн и отчёт ---------- */
+  /* ---------- Отчёт ---------- */
 
   function renderArtDirection(art) {
+    artDirection = art;
     var bullets = (art.brief || []).map(function (line) {
       return '<li>' + escape(line) + '</li>';
     }).join('');
@@ -163,216 +148,69 @@
   }
 
   function renderValidation(validation, provider) {
-    var providerLabel = provider === 'happyoyster' ? 'HappyOyster · 3D/360' : 'Локальный outpaint · equirectangular';
+    var happy = provider === 'happyoyster';
+    var spec = roomSpec || {};
     sceneValidation.innerHTML = '<strong class="small">Проверка результата</strong>' +
       '<div class="validation-grid mt-8">' +
-      '<span class="badge ' + (provider === 'happyoyster' ? 'badge-blue' : (validation.aspectOk ? 'badge-green' : 'badge-accent')) + '">' +
-      providerLabel + '</span>' +
-      (validation.aspectOk != null
-        ? '<span class="badge ' + (validation.aspectOk ? 'badge-green' : 'badge-accent') + '">2:1 · ' +
-          (validation.width || 0) + '×' + (validation.height || 0) + '</span>' +
-          '<span class="badge ' + (validation.seamsOk ? 'badge-green' : 'badge-accent') + '">Швы · ' +
-          Math.round((validation.seamScore || 0) * 100) + '%</span>' +
-          '<span class="badge ' + (validation.structureOk ? 'badge-green' : 'badge-accent') + '">Структура фото сохранена</span>'
-        : '<span class="badge badge-green">Структурный референс использован</span>') +
+      '<span class="badge ' + (happy ? 'badge-blue' : 'badge-green') + '">' +
+      (happy ? 'HappyOyster · 3D' : 'Локальная 3D по чертежу') + '</span>' +
+      '<span class="badge badge-green">' + (spec.length || 0).toFixed(2) + ' × ' + (spec.width || 0).toFixed(2) +
+      ' × ' + (spec.height || 0).toFixed(2) + ' м</span>' +
+      '<span class="badge ' + (validation.openingsOk === false ? 'badge-accent' : 'badge-green') + '">Проёмы сохранены</span>' +
+      '<span class="badge ' + (validation.objects ? 'badge-green' : 'badge-accent') + '">Товаров в сцене: ' +
+      (validation.objects || 0) + '</span>' +
       '</div>';
   }
 
-  /* ---------- Генерация ---------- */
+  /* ---------- Подбор товаров и расстановка ---------- */
 
-  generateButton.addEventListener('click', function () {
-    if (generating) return;
-    hideError(sceneError);
-    var description = promptInput.value.trim();
-    if (!description) {
-      showError(sceneError, 'Напишите пожелания для генерации');
-      return;
-    }
-    if (!photoMeta || !photoDataUrl) {
-      showError(sceneError, 'Сначала загрузите фото комнаты');
-      return;
-    }
-
-    generating = true;
-    currentJob = null;
-    selectedIds = {};
-    lastProducts = {};
-    lastResult = null;
-    clearPoll();
-    closeImmersive();
-    resultBox.classList.add('hidden');
-    pending.classList.remove('hidden');
-    pending.innerHTML = '<div class="ai-pending-ring"></div><strong>Анализируем фото и пожелания…</strong>' +
-      '<span class="small muted">Формируем арт-дирекшн и список неизменных элементов</span>';
-    generateButton.disabled = true;
-    generateButton.textContent = 'Готовим сцену…';
-    resetStages();
-    setStage('upload', 'done', 'Фото загружено');
-    setStage('analysis', 'active', 'Анализируем структуру и стиль');
-
-    window.ScenePipeline.prepareHappyFrame(photoDataUrl, photoMeta).then(function (happyFrame) {
-      return window.apiPost('/api/scene/brief', {
-        description: description,
-        photoMeta: publicPhotoMeta()
-      }).then(function (briefData) {
-        renderArtDirection(briefData.artDirection);
-        setStage('analysis', 'done', 'Арт-дирекшн готов');
-        setStage('generation', 'active', 'Создаём 360-сцену…');
-        pending.innerHTML = '<div class="ai-pending-ring"></div><strong>Генерируем интерьер…</strong>' +
-          '<span class="small muted">Строим сцену по фото, не меняя геометрию комнаты</span>';
-        return window.apiPost('/api/scene/jobs', {
-          description: description,
-          photoMeta: publicPhotoMeta(),
-          photoDataUrl: happyFrame
-        });
-      }).then(function (jobData) {
-        currentJob = jobData.jobId;
-        pollJob(currentJob);
-      });
-    }).catch(function (error) {
-      generating = false;
-      generateButton.disabled = false;
-      generateButton.textContent = 'Сгенерировать 3D-идею';
-      pending.classList.add('hidden');
-      setStage('analysis', 'error', 'Ошибка подготовки сцены');
-      showError(sceneError, error.message || 'Не удалось запустить генерацию');
-    });
-  });
-
-  function pollJob(jobId) {
-    window.apiGet('/api/scene/jobs/' + encodeURIComponent(jobId)).then(function (data) {
-      var job = data.job;
-      currentJob = job;
-      if (job.artDirection) renderArtDirection(job.artDirection);
-      (job.logs || []).slice(-6).forEach(function (entry) {
-        if (entry.stage === 'queued' || entry.stage === 'viewer') return;
-        sceneStatus.textContent = entry.message;
-      });
-
-      if (job.provider === 'happyoyster') {
-        if (job.providerStatus === 'generating') {
-          setStage('generation', 'active', 'HappyOyster строит 3D-мир по вашему фото…');
-          return schedulePoll(jobId, 2200);
-        }
-        if (job.providerStatus === 'ready') {
-          setStage('seams', 'done', 'HappyOyster сформировал цельную 360-сцену');
-          return finishJob(job, { kind: 'happyoyster', image: job.firstFrame || '' });
-        }
-        if (job.providerStatus === 'failed') {
-          setStage('generation', 'active', 'HappyOyster не справился — переключаемся на локальную панораму');
-          return generateLocalPanorama(job);
-        }
-      }
-      if (job.status === 'ready') {
-        return finishJob(job, { kind: 'local', image: job.result && job.result.dataUrl });
-      }
-      if (job.status === 'error') {
-        throw new Error(job.logs && job.logs.length ? job.logs[job.logs.length - 1].message : 'Генерация завершилась ошибкой');
-      }
-      return generateLocalPanorama(job);
-    }).catch(function (error) {
-      clearPoll();
-      generating = false;
-      generateButton.disabled = false;
-      generateButton.textContent = 'Сгенерировать 3D-идею';
-      pending.classList.add('hidden');
-      setStage('generation', 'error', 'Генерация не выполнена');
-      showError(sceneError, error.message || 'Ошибка генерации');
-    });
+  function productText(product) {
+    return [product.name, product.categoryName, product.material, product.colorName,
+      product.description, (product.tags || []).join(' ')].join(' ').toLowerCase();
   }
 
-  function generateLocalPanorama(job) {
-    setStage('generation', 'active', 'Достраиваем невидимые направления по палитре фото…');
-    return window.ScenePipeline.generatePanorama(photoDataUrl, photoMeta, job.artDirection).then(function (pano) {
-      setStage('seams', 'active', 'Проверяем швы и структуру 360°-панорамы');
-      var validation = pano.validation || {};
-      if (!validation.ok) {
-        var reason = !validation.aspectOk ? 'панорама не имеет соотношение 2:1'
-          : !validation.seamsOk ? 'обнаружены видимые швы'
-            : 'структура исходного фото не сохранена';
-        throw new Error('Панорама не прошла проверку: ' + reason);
-      }
-      return window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
-        status: 'ok',
-        validation: validation,
-        result: {
-          kind: 'local',
-          width: pano.width,
-          height: pano.height,
-          source: 'client-canvas'
-        }
-      }).then(function (complete) {
-        return finishJob(complete.job || job, {
-          kind: 'local', image: pano.dataUrl, validation: validation
+  function assignProducts(sceneSlots, products) {
+    var used = Object.create(null);
+    sceneSlots.forEach(function (slot) {
+      var best = null;
+      var bestScore = -1;
+      var text = '';
+      products.forEach(function (product) {
+        if (used[product.id]) return;
+        var haystack = productText(product);
+        var score = 0;
+        (slot.keywords || []).forEach(function (word) {
+          if (haystack.indexOf(word) >= 0) score += 20;
         });
+        var furniture = ['sofa', 'bed', 'table', 'chair', 'wardrobe'].indexOf(slot.kind) >= 0;
+        var decor = ['lamp', 'vase', 'artwork', 'mirror', 'plant', 'rug'].indexOf(slot.kind) >= 0;
+        if (furniture && product.category === 'furniture') score += 6;
+        if (decor && product.category === 'decor') score += 6;
+        if (score === 0) score = 1;
+        if (score > bestScore) { best = product; bestScore = score; text = haystack; }
       });
-    }).catch(function (error) {
-      window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
-        status: 'error',
-        validation: {},
-        error: error.message
-      }).catch(function () {});
-      throw error;
+      if (best) {
+        used[best.id] = true;
+        slot.product = best;
+      }
+      return text;
     });
+    return sceneSlots;
   }
 
-  function finishJob(job, result) {
-    clearPoll();
-    generating = false;
-    generateButton.disabled = false;
-    generateButton.textContent = 'Сгенерировать 3D-идею';
-
-    var art = job.artDirection || {};
-    var isHappy = result.kind === 'happyoyster';
-    var validation = isHappy ? { aspectOk: null } : (result.validation || job.validation || {});
-    renderValidation(validation, result.kind);
-    setStage('ready', 'done', 'Результат готов — можно осмотреться и сохранить проект');
-
-    lastResult = {
-      kind: result.kind,
-      name: art.styleName || 'Ваша комната',
-      desc: (art.brief || [])[2] || (art.brief || [])[0] || '',
-      style: art.catalogStyle || 'loft',
-      colors: (art.palette && art.palette.length ? art.palette : photoMeta.palette || []).slice(0, 6),
-      image: result.image || '',
-      thumbnail: '',
-      jobId: job.id,
-      provider: job.provider,
-      validation: validation,
-      artDirection: art
-    };
-    var capturedResult = lastResult;
-    if (capturedResult.image && !isHappy) {
-      makeThumbnail(capturedResult.image).then(function (thumb) {
-        capturedResult.thumbnail = thumb;
-      });
-    }
-    layer.style.backgroundImage = lastResult.image ? 'url("' + lastResult.image + '")' : '';
-    document.getElementById('immersive-title').textContent = lastResult.name;
-    immersiveBadge.textContent = isHappy ? 'HappyOyster · 3D/360' : '360° панорама';
-    immersiveHint.textContent = isHappy
-      ? 'Сцена HappyOyster · управление в реальном времени'
-      : 'Перетащите, чтобы осмотреться · колесо мыши — приближение';
-    pending.classList.add('hidden');
-    resultBox.classList.remove('hidden');
-
-    var roomSelect = document.getElementById('save-room');
-    var request = {
-      style: lastResult.style,
-      room: roomSelect ? roomSelect.value : 'living',
-      palette: lastResult.colors,
-      category: 'decor',
-      decorOnly: true
-    };
-    if (lastResult.colors.length) request.photo = true;
-
-    return window.apiPost('/api/recommendations', request).then(function (data) {
-      renderProducts((data.products || []).slice(0, 4));
-    }).catch(function () {
-      renderProducts([]);
-    }).then(function () {
-      openImmersive();
-    });
+  function loadProducts(art) {
+    return window.apiPost('/api/recommendations', {
+      style: (art && art.catalogStyle) || 'loft',
+      room: (art && art.roomType) || (roomSpec && roomSpec.roomType) || 'living',
+      palette: (art && art.palette) || [],
+      category: 'all',
+      decorOnly: false,
+      photo: false,
+      onlyNew: false,
+      chosenIds: []
+    }).then(function (data) {
+      return data.products || [];
+    }).catch(function () { return []; });
   }
 
   function renderProducts(items) {
@@ -410,15 +248,14 @@
     }
   });
 
-  /* ---------- Просмотр результата ---------- */
+  /* ---------- 3D-просмотр ---------- */
 
-  function destroyPano() {
-    if (panoViewer) {
-      panoViewer.destroy();
-      panoViewer = null;
-    }
+  function destroyPreview() {
+    if (previewViewer) { previewViewer.destroy(); previewViewer = null; }
   }
-
+  function destroyImmersiveViewer() {
+    if (immersiveViewer) { immersiveViewer.destroy(); immersiveViewer = null; }
+  }
   function destroyHappy() {
     happyUnsubscribers.forEach(function (unsubscribe) { unsubscribe(); });
     happyUnsubscribers = [];
@@ -429,41 +266,57 @@
     }
   }
 
+  function mountPreview() {
+    destroyPreview();
+    if (!lastResult || !roomSpec) return;
+    previewViewer = window.Room3D.mount(previewContainer, {
+      roomSpec: roomSpec, artDirection: artDirection,
+      slots: slots, products: lastResult.products || []
+    });
+    document.getElementById('preview-mode').textContent = 'Вид изнутри';
+  }
+
   function openImmersive() {
     if (!lastResult) return;
     immersive.classList.remove('hidden');
     document.body.classList.add('immersive-open');
+    destroyHappy();
+    destroyImmersiveViewer();
     if (lastResult.kind === 'happyoyster') startHappyViewer();
-    else startPanoViewer();
+    else {
+      video.classList.add('hidden');
+      video.pause && video.pause();
+      layer.classList.add('hidden');
+      immersiveContainer.classList.remove('hidden');
+      immersiveViewer = window.Room3D.mount(immersiveContainer, {
+        roomSpec: roomSpec, artDirection: artDirection,
+        slots: slots, products: lastResult.products || [],
+        mode: previewViewer ? previewViewer.getMode() : 'orbit'
+      });
+      immersiveBadge.textContent = '3D · чертёж комнаты';
+      immersiveHint.textContent = 'Перетащите, чтобы повернуть модель · колесо мыши — приближение';
+      setControlState(true);
+      document.getElementById('immersive-mode').textContent =
+        immersiveViewer.getMode() === 'orbit' ? 'Вид изнутри' : 'Вид снаружи';
+    }
   }
 
   function closeImmersive() {
     immersive.classList.add('hidden');
     document.body.classList.remove('immersive-open');
-    destroyPano();
+    destroyImmersiveViewer();
     destroyHappy();
-  }
-
-  function startPanoViewer() {
-    destroyHappy();
-    destroyPano();
-    video.classList.add('hidden');
-    video.pause && video.pause();
-    layer.classList.add('hidden');
-    if (!lastResult.image) return;
-    panoViewer = window.PanoViewer.mount(stage, lastResult.image);
-    setControlState(true);
   }
 
   function setControlState(enabled) {
-    ['immersive-left', 'immersive-right', 'immersive-zoom-in', 'immersive-zoom-out'].forEach(function (id) {
+    ['immersive-left', 'immersive-right', 'immersive-zoom-in', 'immersive-zoom-out', 'immersive-mode'].forEach(function (id) {
       var button = document.getElementById(id);
       if (button) button.disabled = !enabled;
     });
   }
 
   function startHappyViewer() {
-    destroyPano();
+    immersiveContainer.classList.add('hidden');
     layer.classList.remove('hidden');
     setControlState(false);
     immersiveHint.textContent = 'Подключаем HappyOyster…';
@@ -489,7 +342,7 @@
           immersiveHint.textContent = 'HappyOyster: ' + (error && error.message ? error.message : 'ошибка соединения');
         }));
         return happyTravel.start().then(function () {
-          immersiveHint.textContent = 'HappyOyster · сцена в реальном времени';
+          immersiveHint.textContent = 'HappyOyster · 3D-сцена в реальном времени';
         });
       });
     }).catch(function (error) {
@@ -500,6 +353,19 @@
     });
   }
 
+  function activeViewer() {
+    return !immersive.classList.contains('hidden') && immersiveViewer ? immersiveViewer : previewViewer;
+  }
+
+  function toggleMode(viewer) {
+    if (!viewer) return;
+    var next = viewer.getMode() === 'orbit' ? 'inside' : 'orbit';
+    viewer.setMode(next);
+    var label = next === 'orbit' ? 'Вид изнутри' : 'Вид снаружи';
+    document.getElementById('immersive-mode').textContent = label;
+    document.getElementById('preview-mode').textContent = label;
+  }
+
   document.getElementById('immersive-close').addEventListener('click', closeImmersive);
   document.getElementById('ai-immersive-open').addEventListener('click', openImmersive);
   document.getElementById('ai-save-open').addEventListener('click', openSaveModal);
@@ -508,25 +374,234 @@
     openSaveModal();
   });
   document.getElementById('immersive-left').addEventListener('click', function () {
-    if (panoViewer) panoViewer.rotate(60, 0);
+    if (activeViewer()) activeViewer().rotate(70, 0);
   });
   document.getElementById('immersive-right').addEventListener('click', function () {
-    if (panoViewer) panoViewer.rotate(-60, 0);
+    if (activeViewer()) activeViewer().rotate(-70, 0);
   });
   document.getElementById('immersive-zoom-in').addEventListener('click', function () {
-    if (panoViewer) panoViewer.zoom(-8);
+    if (activeViewer()) activeViewer().zoom(-8);
   });
   document.getElementById('immersive-zoom-out').addEventListener('click', function () {
-    if (panoViewer) panoViewer.zoom(8);
+    if (activeViewer()) activeViewer().zoom(8);
   });
+  document.getElementById('immersive-mode').addEventListener('click', function () { toggleMode(immersiveViewer); });
+  document.getElementById('preview-mode').addEventListener('click', function () { toggleMode(previewViewer); });
 
   document.addEventListener('keydown', function (event) {
     if (immersive.classList.contains('hidden')) return;
     if (event.key === 'Escape') closeImmersive();
-    if (event.key === 'ArrowLeft' && panoViewer) panoViewer.rotate(30, 0);
-    if (event.key === 'ArrowRight' && panoViewer) panoViewer.rotate(-30, 0);
-    if (event.key === 'ArrowUp' && panoViewer) panoViewer.rotate(0, 20);
-    if (event.key === 'ArrowDown' && panoViewer) panoViewer.rotate(0, -20);
+    var viewer = immersiveViewer;
+    if (!viewer) return;
+    if (event.key === 'ArrowLeft') viewer.rotate(35, 0);
+    if (event.key === 'ArrowRight') viewer.rotate(-35, 0);
+    if (event.key === 'ArrowUp') viewer.rotate(0, -25);
+    if (event.key === 'ArrowDown') viewer.rotate(0, 25);
+  });
+
+  /* ---------- Генерация ---------- */
+
+  function clearPoll() {
+    if (pollTimer) { window.clearTimeout(pollTimer); pollTimer = 0; }
+  }
+  function schedulePoll(jobId, delay) {
+    clearPoll();
+    pollTimer = window.setTimeout(function () { pollJob(jobId); }, delay || 1800);
+  }
+
+  function pollJob(jobId) {
+    window.apiGet('/api/scene/jobs/' + encodeURIComponent(jobId)).then(function (data) {
+      var job = data.job;
+      currentJob = job;
+      if (job.artDirection) renderArtDirection(job.artDirection);
+      (job.logs || []).slice(-4).forEach(function (entry) {
+        if (entry.stage === 'queued' || entry.stage === 'viewer') return;
+        document.getElementById('scene-status').textContent = entry.message;
+      });
+      if (job.provider === 'happyoyster') {
+        if (job.providerStatus === 'generating') {
+          setStage('generation', 'active', 'HappyOyster строит 3D-мир по чертежу…');
+          return schedulePoll(jobId, 2200);
+        }
+        if (job.providerStatus === 'ready') {
+          setStage('review', 'done', 'HappyOyster сформировал 3D-сцену');
+          return finishJob(job, { kind: 'happyoyster', image: job.firstFrame || '' });
+        }
+        if (job.providerStatus === 'failed') {
+          setStage('generation', 'active', 'HappyOyster не справился — строим локальную 3D-сцену');
+          return buildLocalScene(job);
+        }
+      }
+      if (job.status === 'ready') return finishJob(job, { kind: 'local3d' });
+      if (job.status === 'error') {
+        throw new Error(job.logs && job.logs.length ? job.logs[job.logs.length - 1].message : 'Генерация завершилась ошибкой');
+      }
+      return buildLocalScene(job);
+    }).catch(function (error) {
+      failGeneration(error);
+    });
+  }
+
+  function failGeneration(error) {
+    clearPoll();
+    generating = false;
+    generateButton.disabled = false;
+    generateButton.textContent = 'Сгенерировать 3D-идею';
+    pending.classList.add('hidden');
+    setStage('generation', 'error', 'Генерация не выполнена');
+    showError(sceneError, error.message || 'Ошибка генерации');
+  }
+
+  function buildLocalScene(job) {
+    setStage('generation', 'active', 'Строим 3D-модель по чертёжу…');
+    var art = job.artDirection || artDirection || {};
+    if (art.roomSpec) roomSpec = window.RoomBlueprint.normalise(art.roomSpec);
+    renderArtDirection(art);
+    return loadProducts(art).then(function (products) {
+      slots = assignProducts((art.layout || []).map(function (slot) { return Object.assign({}, slot); }), products);
+      var visible = slots.filter(function (slot) { return !!slot.product; }).map(function (slot) { return slot.product; });
+      var seen = Object.create(null);
+      visible = visible.filter(function (product) {
+        if (seen[product.id]) return false;
+        seen[product.id] = true;
+        return true;
+      });
+      lastProducts = {};
+      selectedIds = {};
+      visible.forEach(function (product) {
+        lastProducts[product.id] = product;
+        selectedIds[product.id] = true;
+      });
+      renderProducts(visible);
+
+      setStage('review', 'active', 'Проверяем геометрию, проёмы и расстановку');
+      var validation = {
+        ok: true,
+        geometryOk: true,
+        openingsOk: !window.RoomBlueprint.validate(roomSpec),
+        objects: visible.length,
+        width: roomSpec.length,
+        height: roomSpec.width,
+        depth: roomSpec.height
+      };
+      return window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
+        status: 'ok', validation: validation,
+        result: { kind: 'local3d', source: 'client-room-3d', objects: visible.length }
+      }).then(function (complete) {
+        return finishJob(complete.job || job, {
+          kind: 'local3d',
+          validation: validation,
+          products: visible,
+          image: window.RoomBlueprint.toDataURL(roomSpec)
+        });
+      });
+    }).catch(function (error) {
+      window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
+        status: 'error', validation: {}, error: error.message
+      }).catch(function () {});
+      throw error;
+    });
+  }
+
+  function finishJob(job, result) {
+    clearPoll();
+    generating = false;
+    generateButton.disabled = false;
+    generateButton.textContent = 'Сгенерировать 3D-идею';
+    var art = job.artDirection || artDirection || {};
+    var validation = result.validation || job.validation || {};
+    renderValidation(validation, result.kind);
+    setStage('ready', 'done', 'Результат готов — можно осмотреться и сохранить проект');
+
+    lastResult = {
+      kind: result.kind,
+      name: art.styleName || 'Ваша комната',
+      style: art.catalogStyle || 'loft',
+      colors: (art.palette || []).slice(0, 6),
+      image: result.image || '',
+      jobId: job.id,
+      provider: job.provider || 'local',
+      validation: validation,
+      artDirection: art,
+      roomSpec: roomSpec,
+      slots: slots,
+      products: result.products || []
+    };
+    document.getElementById('immersive-title').textContent = lastResult.name;
+    if (lastResult.kind === 'happyoyster') {
+      immersiveBadge.textContent = 'HappyOyster · 3D';
+      layer.style.backgroundImage = lastResult.image ? 'url("' + lastResult.image + '")' : '';
+    } else {
+      immersiveBadge.textContent = '3D · чертёж комнаты';
+      layer.style.backgroundImage = '';
+    }
+    document.getElementById('save-room').value = (art.roomType || roomSpec.roomType || 'living');
+    document.getElementById('save-style').value = lastResult.style;
+
+    pending.classList.add('hidden');
+    resultBox.classList.remove('hidden');
+    mountPreview();
+    renderProducts(lastResult.products);
+    openImmersive();
+  }
+
+  generateButton.addEventListener('click', function () {
+    if (generating) return;
+    hideError(sceneError);
+    var description = promptInput.value.trim();
+    if (!description) {
+      showError(sceneError, 'Напишите пожелания для генерации');
+      return;
+    }
+    if (!refreshBlueprint()) {
+      showError(sceneError, roomError.textContent || 'Проверьте параметры комнаты');
+      return;
+    }
+
+    generating = true;
+    currentJob = null;
+    selectedIds = {};
+    lastProducts = {};
+    lastResult = null;
+    slots = [];
+    destroyPreview();
+    clearPoll();
+    closeImmersive();
+    resultBox.classList.add('hidden');
+    pending.classList.remove('hidden');
+    pending.innerHTML = '<div class="ai-pending-ring"></div><strong>Анализируем чертёж…</strong>' +
+      '<span class="small muted">Формируем арт-дирекшн и план расстановки</span>';
+    generateButton.disabled = true;
+    generateButton.textContent = 'Готовим сцену…';
+    resetStages();
+    setStage('blueprint', 'done', 'Чертёж ' + roomSpec.length.toFixed(2) + '×' + roomSpec.width.toFixed(2) +
+      '×' + roomSpec.height.toFixed(2) + ' м принят');
+    setStage('analysis', 'active', 'Анализируем размеры и пожелания');
+
+    window.apiPost('/api/scene/brief', {
+      description: description,
+      roomSpec: roomSpec,
+      roomType: roomType.value
+    }).then(function (briefData) {
+      renderArtDirection(briefData.artDirection);
+      setStage('analysis', 'done', 'Арт-дирекшн готов');
+      setStage('generation', 'active', 'Создаём 3D-идею…');
+      pending.innerHTML = '<div class="ai-pending-ring"></div><strong>Генерируем интерьер…</strong>' +
+        '<span class="small muted">Строим комнату строго по вашему чертежу</span>';
+      return window.apiPost('/api/scene/jobs', {
+        description: description,
+        roomSpec: roomSpec,
+        roomType: roomType.value
+      });
+    }).then(function (jobData) {
+      currentJob = jobData;
+      if (jobData.provider === 'happyoyster') {
+        setStage('generation', 'active', 'HappyOyster строит 3D-мир по чертежу…');
+        schedulePoll(jobData.jobId, 1200);
+      } else {
+        return buildLocalScene({ id: jobData.jobId, artDirection: jobData.artDirection, provider: 'local' });
+      }
+    }).catch(failGeneration);
   });
 
   /* ---------- Сохранение проекта ---------- */
@@ -551,6 +626,8 @@
 
     document.getElementById('save-name').value = 'Ремонт: ' + lastResult.name;
     document.getElementById('save-style').value = lastResult.style;
+    document.getElementById('save-room').value = (artDirection && artDirection.roomType) ||
+      (roomSpec && roomSpec.roomType) || 'living';
     document.getElementById('save-error').classList.add('hidden');
     window.openModal('save-modal');
   }
@@ -571,21 +648,22 @@
       name: document.getElementById('save-name').value.trim() || 'Мой ремонт',
       room: document.getElementById('save-room').value,
       style: document.getElementById('save-style').value,
-      palette: lastResult.colors,
+      palette: lastResult ? lastResult.colors : [],
       photoColors: [],
-      photoName: photoName,
-      aiIdea: lastResult.name,
+      photoName: '',
+      aiIdea: lastResult ? lastResult.name : '',
       aiPrompt: promptInput.value.trim(),
       items: items,
-      scene: {
+      scene: lastResult ? {
         kind: lastResult.kind,
         provider: lastResult.provider,
         jobId: lastResult.jobId,
-        image: lastResult.kind === 'local' ? (lastResult.thumbnail || '') : '',
-        worldId: lastResult.kind === 'happyoyster' ? (currentJob && currentJob.worldId) || '' : '',
+        image: lastResult.kind === 'local3d' ? lastResult.image : '',
+        roomSpec: roomSpec,
         artDirection: lastResult.artDirection,
+        productIds: (lastResult.products || []).map(function (product) { return product.id; }),
         validation: lastResult.validation
-      }
+      } : null
     }).then(function (data) {
       var keep = window.getGuestItems().filter(function (item) { return checked.indexOf(item.productId) === -1; });
       window.setGuestItems(keep);
@@ -602,4 +680,6 @@
     clearPoll();
     destroyHappy();
   });
+
+  refreshBlueprint();
 })();

@@ -1230,7 +1230,7 @@ function handleSupport(req, res, pathname, body) {
   return true;
 }
 
-/* ---------- Арт-дирекшн и 360°-панорамы ---------- */
+/* ---------- Арт-дирекшн и 3D-визуализация по чертежу комнаты ---------- */
 
 var SCENE_STYLES = [
   {
@@ -1283,54 +1283,290 @@ function normaliseSceneStyle(description) {
   };
 }
 
+var SCENE_ROOM_LABELS = {
+  living: 'Гостиная', bedroom: 'Спальня', kitchen: 'Кухня',
+  office: 'Кабинет', bathroom: 'Ванная'
+};
+var SCENE_WALL_LABELS = {
+  north: 'северной', east: 'восточной', south: 'южной', west: 'западной'
+};
+var SCENE_WALL_KEYS = ['north', 'east', 'south', 'west'];
+var SCENE_PALETTE = {
+  neon: ['#20264a', '#ff4fa3', '#4fe3ff', '#2a1f42'],
+  hermitage: ['#efe4d2', '#8c3b3f', '#d8b065', '#9c7046'],
+  dopamine: ['#fff0dc', '#ff9f68', '#69c6b3', '#ffd45c'],
+  scandinavian: ['#f1ebdf', '#c8a06c', '#a8b5a0', '#ded5c7'],
+  cinematic: ['#e9e3d5', '#b4684a', '#a8b5a0', '#c8a06c']
+};
+
+function sceneNumber(value, fallback, min, max) {
+  var parsed = Number(String(value == null ? '' : value).replace(',', '.'));
+  if (!isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function sceneWallLength(spec, wall) {
+  return wall === 'north' || wall === 'south' ? spec.length : spec.width;
+}
+
+function normaliseSceneRoom(raw) {
+  raw = raw || {};
+  var spec = {
+    roomType: SCENE_ROOM_LABELS[raw.roomType] ? raw.roomType : 'living',
+    length: sceneNumber(raw.length, 5, 1.5, 20),
+    width: sceneNumber(raw.width, 4, 1.5, 20),
+    height: sceneNumber(raw.height, 2.7, 2, 6),
+    door: {},
+    window: {}
+  };
+  var doorWall = SCENE_WALL_LABELS[raw.door && raw.door.wall] ? raw.door.wall : 'south';
+  var doorLen = sceneWallLength(spec, doorWall);
+  var doorWidth = sceneNumber(raw.door && raw.door.width, 0.9, 0.6, Math.min(1.5, doorLen - 0.2));
+  spec.door = {
+    wall: doorWall,
+    offset: sceneNumber(raw.door && raw.door.offset, Math.max(0, (doorLen - doorWidth) / 2), 0, doorLen - doorWidth),
+    width: doorWidth,
+    height: sceneNumber(raw.door && raw.door.height, 2.1, 1.8, Math.min(2.4, spec.height - 0.05)),
+    bottom: 0
+  };
+  var windowWall = SCENE_WALL_LABELS[raw.window && raw.window.wall] ? raw.window.wall : 'north';
+  var windowLen = sceneWallLength(spec, windowWall);
+  var windowWidth = sceneNumber(raw.window && raw.window.width, 1.8, 0.5, Math.min(3.5, windowLen - 0.2));
+  var windowHeight = sceneNumber(raw.window && raw.window.height, 1.4, 0.6, Math.min(2.4, spec.height - 0.5));
+  spec.window = {
+    enabled: raw.window ? raw.window.enabled !== false : true,
+    wall: windowWall,
+    offset: sceneNumber(raw.window && raw.window.offset, Math.max(0, (windowLen - windowWidth) / 2), 0, windowLen - windowWidth),
+    width: windowWidth,
+    height: windowHeight,
+    sill: sceneNumber(raw.window && raw.window.sill, 0.8, 0.2, Math.max(0.2, spec.height - windowHeight - 0.1))
+  };
+  spec.area = Math.round(spec.length * spec.width * 10) / 10;
+  spec.volume = Math.round(spec.length * spec.width * spec.height * 10) / 10;
+  return spec;
+}
+
+function validateSceneRoom(spec) {
+  if (!spec) return 'Заполните параметры комнаты';
+  if (spec.length < 1.5 || spec.width < 1.5 || spec.height < 2) return 'Размеры комнаты слишком малы';
+  if (spec.length > 20 || spec.width > 20 || spec.height > 6) return 'Размеры комнаты слишком велики';
+  if (spec.door.offset + spec.door.width > sceneWallLength(spec, spec.door.wall) + 0.001) return 'Дверь выходит за пределы стены';
+  if (spec.door.height > spec.height - 0.05) return 'Дверь выше комнаты';
+  if (!spec.window.enabled) return '';
+  if (spec.window.offset + spec.window.width > sceneWallLength(spec, spec.window.wall) + 0.001) return 'Окно выходит за пределы стены';
+  if (spec.window.sill + spec.window.height > spec.height - 0.05) return 'Окно выходит за пределы стены по высоте';
+  if (spec.door.wall === spec.window.wall &&
+      spec.door.offset < spec.window.offset + spec.window.width &&
+      spec.window.offset < spec.door.offset + spec.door.width) {
+    return 'Дверь и окно на одной стене пересекаются — измените отступы';
+  }
+  return '';
+}
+
+/* Расстановка предметов считается из размеров комнаты и проёмов: мебель не
+ * попадает в дверь/окно, а крупные предметы масштабируются под площадь. */
+function buildSceneLayout(spec, roomType, palette) {
+  var slots = [];
+  var L = spec.length;
+  var W = spec.width;
+
+  function intervals(wall) {
+    var list = [];
+    if (spec.door.wall === wall) list.push({ start: spec.door.offset, end: spec.door.offset + spec.door.width });
+    if (spec.window.enabled && spec.window.wall === wall) {
+      list.push({ start: spec.window.offset, end: spec.window.offset + spec.window.width });
+    }
+    return list;
+  }
+
+  function hasConflict(wall, start, width) {
+    return intervals(wall).some(function (opening) {
+      return start < opening.end && opening.start < start + width;
+    });
+  }
+
+  function freePosition(wall, desired, width) {
+    var length = sceneWallLength(spec, wall);
+    var maxStart = Math.max(0, length - width);
+    var preferred = sceneNumber(desired, maxStart / 2, 0, maxStart);
+    if (!hasConflict(wall, preferred, width)) return { wall: wall, s: preferred };
+    var candidates = [0, maxStart];
+    intervals(wall).forEach(function (opening) {
+      candidates.push(opening.end + 0.05, opening.start - width - 0.05);
+    });
+    var free = candidates.filter(function (value) {
+      return value >= 0 && value <= maxStart && !hasConflict(wall, value, width);
+    });
+    if (free.length) {
+      free.sort(function (a, b) { return Math.abs(a - preferred) - Math.abs(b - preferred); });
+      return { wall: wall, s: free[0] };
+    }
+    return { wall: wall, s: sceneNumber(0, 0, 0, maxStart) };
+  }
+
+  function chooseWall(preferredWalls, along, width) {
+    var fallback = null;
+    for (var i = 0; i < preferredWalls.length; i++) {
+      var wall = preferredWalls[i];
+      if (width > sceneWallLength(spec, wall) - 0.1) continue;
+      var position = freePosition(wall, (along + 0.5) * sceneWallLength(spec, wall), width);
+      if (!hasConflict(position.wall, position.s, width)) return position;
+      if (!fallback) fallback = position;
+    }
+    return fallback || freePosition(preferredWalls[0], 0, width);
+  }
+
+  function wallPosition(wall, s, depth) {
+    if (wall === 'north') return { x: -L / 2 + s, z: -W / 2 + depth, rot: 0 };
+    if (wall === 'south') return { x: -L / 2 + s, z: W / 2 - depth, rot: Math.PI };
+    if (wall === 'west') return { x: -L / 2 + depth, z: -W / 2 + s, rot: Math.PI / 2 };
+    return { x: L / 2 - depth, z: -W / 2 + s, rot: -Math.PI / 2 };
+  }
+
+  function add(slot) {
+    if (slot.x != null) {
+      slot.x = sceneNumber(slot.x, 0, -L / 2 + slot.w / 2 + 0.05, L / 2 - slot.w / 2 - 0.05);
+      slot.z = sceneNumber(slot.z, 0, -W / 2 + slot.d / 2 + 0.05, W / 2 - slot.d / 2 - 0.05);
+    }
+    slot.color = palette[(slots.length + 1) % palette.length];
+    slots.push(slot);
+  }
+
+  function onWall(kind, label, keywords, walls, width, depth, height, along) {
+    var position = chooseWall(walls, along, width);
+    var point = wallPosition(position.wall, position.s, depth);
+    add({
+      kind: kind, label: label, keywords: keywords, wall: position.wall, s: position.s,
+      x: point.x, z: point.z, rot: point.rot, w: width, d: depth, h: height
+    });
+  }
+
+  function center(kind, label, keywords, xFrac, zFrac, width, depth, height) {
+    add({
+      kind: kind, label: label, keywords: keywords,
+      x: xFrac * L, z: zFrac * W, rot: 0, w: width, d: depth, h: height
+    });
+  }
+
+  function panel(kind, label, keywords, walls, width, height, y) {
+    var position = chooseWall(walls, 0, width);
+    add({
+      kind: kind, label: label, keywords: keywords, wall: position.wall, s: position.s,
+      width: width, height: height, y: y
+    });
+  }
+
+  var sofaW = Math.min(2.2, Math.max(1.2, L * 0.5));
+  var bedW = Math.min(1.7, Math.max(1.2, L * 0.45));
+  var tableW = Math.min(1.2, Math.max(0.7, L * 0.3));
+  var decorW = Math.min(0.85, Math.max(0.45, L * 0.2));
+  var rugW = Math.min(2.6, Math.max(1.2, L * 0.65));
+  var rugD = Math.min(1.8, Math.max(0.9, W * 0.5));
+
+  if (roomType === 'bedroom') {
+    onWall('bed', 'Кровать', ['кровать', 'bed'], ['north', 'west', 'east', 'south'], bedW, 2, 0.55, 0);
+    onWall('wardrobe', 'Шкаф или комод', ['шкаф', 'комод', 'тумб'], ['west', 'east', 'north', 'south'],
+      Math.min(1.7, Math.max(0.8, W * 0.45)), 0.55, 2.05, 0.25);
+    center('table', 'Тумба у кровати', ['тумб', 'стол'], 0.3, -0.2, 0.5, 0.45, 0.55);
+    panel('mirror', 'Зеркало', ['зеркал'], ['east', 'west', 'south'], 0.8, 1.2, 1.55);
+    center('lamp', 'Настольная лампа', ['лампа', 'светильник'], -0.32, -0.2, 0.32, 0.32, 0.45);
+    panel('artwork', 'Картина', ['картин', 'постер', 'рамк'], ['north', 'south', 'west', 'east'], 1.0, 0.7, 1.65);
+    center('vase', 'Ваза', ['ваза', 'цвет'], 0.3, -0.2, 0.3, 0.3, 0.35);
+  } else if (roomType === 'kitchen') {
+    center('table', 'Обеденный стол', ['стол', 'обеден'], 0, 0.05, Math.min(1.6, L * 0.42), 0.9, 0.76);
+    center('chair', 'Стул', ['стул', 'chair'], 0.25, 0.3, 0.46, 0.46, 0.9);
+    onWall('wardrobe', 'Кухонный шкаф', ['шкаф', 'тумб', 'комод'], ['north', 'west', 'east', 'south'],
+      Math.min(2.0, L * 0.5), 0.55, 1.9, 0);
+    center('lamp', 'Подвесной светильник', ['светильник', 'люстр', 'лампа'], 0, 0.05, 0.5, 0.5, 1.9);
+    center('vase', 'Ваза на столе', ['ваза', 'цвет'], -0.12, 0.05, 0.3, 0.3, 0.35);
+    panel('artwork', 'Картина', ['картин', 'постер'], ['west', 'east', 'south', 'north'], 0.9, 0.65, 1.6);
+    center('plant', 'Растение', ['растен', 'цвет'], -0.33, 0.28, 0.42, 0.42, 0.75);
+  } else if (roomType === 'office') {
+    onWall('table', 'Письменный стол', ['стол', 'письмен'], ['north', 'west', 'east', 'south'],
+      Math.min(1.6, L * 0.45), 0.7, 0.76, 0);
+    center('chair', 'Кресло', ['стул', 'кресло'], 0, 0.18, 0.5, 0.5, 1.0);
+    onWall('wardrobe', 'Стеллаж', ['полк', 'шкаф', 'стеллаж'], ['west', 'east', 'north', 'south'],
+      Math.min(1.5, W * 0.45), 0.4, 2.0, 0.2);
+    center('lamp', 'Настольная лампа', ['лампа', 'светильник'], -0.15, -0.05, 0.3, 0.3, 0.45);
+    panel('artwork', 'Картина', ['картин', 'постер'], ['north', 'south', 'west', 'east'], 1.0, 0.7, 1.6);
+    center('vase', 'Ваза', ['ваза'], 0.12, -0.05, 0.28, 0.28, 0.3);
+    center('plant', 'Растение', ['растен', 'цвет'], 0.32, 0.3, 0.42, 0.42, 0.75);
+  } else if (roomType === 'bathroom') {
+    onWall('table', 'Тумба с раковиной', ['тумб', 'раковин', 'стол'], ['north', 'east', 'west', 'south'],
+      Math.min(1.1, L * 0.4), 0.5, 0.85, 0);
+    panel('mirror', 'Зеркало', ['зеркал'], ['north', 'east', 'west', 'south'], 0.75, 1.0, 1.65);
+    onWall('wardrobe', 'Полка', ['полк', 'шкаф'], ['west', 'east', 'south', 'north'], 0.7, 0.3, 1.5, 0.3);
+    center('lamp', 'Светильник', ['светильник', 'лампа'], 0, -0.1, 0.34, 0.34, 1.8);
+    center('vase', 'Декор', ['ваза', 'декор', 'цвет'], 0.1, -0.1, 0.28, 0.28, 0.3);
+    center('plant', 'Растение', ['растен', 'цвет'], -0.3, 0.25, 0.36, 0.36, 0.6);
+  } else {
+    center('rug', 'Ковёр', ['ковер', 'ковёр'], 0, 0.06, rugW, rugD, 0.025);
+    onWall('sofa', 'Диван', ['диван', 'sofa'], ['south', 'west', 'east', 'north'], sofaW, 0.95, 0.82, 0);
+    center('table', 'Журнальный стол', ['стол', 'журнал'], 0, 0.02, tableW, 0.7, 0.45);
+    onWall('wardrobe', 'ТВ-тумба', ['тумб', 'шкаф', 'комод'], ['north', 'west', 'east', 'south'],
+      Math.min(1.9, L * 0.5), 0.45, 0.55, 0);
+    center('lamp', 'Торшер', ['торшер', 'лампа', 'светильник'], 0.34, 0.24, 0.36, 0.36, 1.55);
+    center('vase', 'Ваза на столе', ['ваза', 'цвет'], -0.1, 0.02, decorW, decorW, 0.35);
+    panel('artwork', 'Картина', ['картин', 'постер', 'рамк'], ['north', 'west', 'east', 'south'], 1.1, 0.75, 1.65);
+    center('plant', 'Растение', ['растен', 'цвет'], -0.34, 0.26, 0.45, 0.45, 0.8);
+  }
+  return slots;
+}
+
 function buildSceneArtDirection(body) {
   var description = String(body.description || '').trim();
-  var meta = body.photoMeta || {};
+  var roomSpec = normaliseSceneRoom(body.roomSpec || body.room || {});
+  var roomType = SCENE_ROOM_LABELS[body.roomType] ? body.roomType : roomSpec.roomType;
+  roomSpec.roomType = roomType;
   var profile = normaliseSceneStyle(description);
-  var palette = Array.isArray(meta.palette) ? meta.palette.slice(0, 6) : [];
-  var brightness = Number(meta.brightness);
-  if (!isFinite(brightness)) brightness = 0.5;
-  var width = Number(meta.width) || 0;
-  var height = Number(meta.height) || 0;
-  var aspect = height ? width / height : 0;
-  var notes = Array.isArray(meta.structureNotes) ? meta.structureNotes.slice(0, 3) : [];
+  var palette = Array.isArray(body.palette) && body.palette.length
+    ? body.palette.slice(0, 6) : SCENE_PALETTE[profile.key].slice();
+  var layout = buildSceneLayout(roomSpec, roomType, palette);
+  var fmt = function (value) { return Number(value).toFixed(2); };
 
   var unchanged = [
-    'геометрия комнаты и пропорции стен',
-    'положение потолка, пола и линии горизонта',
-    'расположение окон, дверей и встроенных элементов',
-    'компоновка и масштаб существующей мебели',
-    'исходная точка съёмки и поле зрения камеры'
+    'длина, ширина и высота комнаты: ' + fmt(roomSpec.length) + ' × ' + fmt(roomSpec.width) + ' × ' + fmt(roomSpec.height) + ' м',
+    'положение двери: ' + SCENE_WALL_LABELS[roomSpec.door.wall] + ' стена, отступ ' + fmt(roomSpec.door.offset) + ' м',
+    roomSpec.window.enabled
+      ? 'положение окна: ' + SCENE_WALL_LABELS[roomSpec.window.wall] + ' стена, отступ ' + fmt(roomSpec.window.offset) + ' м'
+      : 'окно отсутствует по заданию пользователя',
+    'геометрически корректный план: площадь ' + fmt(roomSpec.area) + ' м², объём ' + fmt(roomSpec.volume) + ' м³',
+    'тип помещения: ' + SCENE_ROOM_LABELS[roomType]
   ];
 
   var brief = [
-    'Структурный референс: фото ' + (width && height ? width + '×' + height + ' (соотношение ' + aspect.toFixed(2) + ')' : 'загружено пользователем') +
-      '; сохраняем архитектуру, план и точку съёмки без перестановки стен и проёмов.',
-    'Камера: first-person на высоте глаз ~1.6 м, исходный угол обзора сохранён; недостающие направления достраиваются outpainting без параллакс-ошибок.',
-    'Материалы и палитра: ' + profile.materials + (palette.length ? '; опорные цвета фото ' + palette.join(', ') : '') + '.',
-    'Свет и атмосфера: ' + profile.light + '; ' + profile.mood + '. Средняя яркость референса ' + Math.round(brightness * 100) + '%.',
-    'Настроение и детали: ' + profile.accents + (description ? '; пожелание пользователя: «' + description + '»' : '') + '.'
+    'Чертёж: ' + SCENE_ROOM_LABELS[roomType] + ' ' + fmt(roomSpec.length) + ' × ' + fmt(roomSpec.width) +
+      ' × ' + fmt(roomSpec.height) + ' м, площадь ' + fmt(roomSpec.area) + ' м². Стены и потолок строятся строго по этим размерам.',
+    'Дверь: ' + SCENE_WALL_LABELS[roomSpec.door.wall] + ' стена, отступ ' + fmt(roomSpec.door.offset) +
+      ' м, проём ' + fmt(roomSpec.door.width) + ' × ' + fmt(roomSpec.door.height) + ' м; подход к двери остаётся свободным.',
+    roomSpec.window.enabled
+      ? 'Окно: ' + SCENE_WALL_LABELS[roomSpec.window.wall] + ' стена, отступ ' + fmt(roomSpec.window.offset) +
+        ' м, ' + fmt(roomSpec.window.width) + ' × ' + fmt(roomSpec.window.height) + ' м, подоконник ' + fmt(roomSpec.window.sill) + ' м; свет падает из окна.'
+      : 'Окно не задано: сцена строится на искусственном и тёплом акцентном освещении.',
+    'Материалы и палитра: ' + profile.materials + (palette.length ? '; опорные цвета ' + palette.join(', ') : '') + '.',
+    'Идея и атмосфера: ' + profile.light + '; ' + profile.mood + '; ' + profile.accents +
+      (description ? '. Пожелание пользователя: «' + description + '»' : '') + '.'
   ];
 
-  if (notes.length) brief[0] += ' Наблюдения по кадру: ' + notes.join('; ') + '.';
-
   var positivePrompt = [
-    'Create a seamless 360-degree equirectangular panorama, exact 2:1 aspect ratio, full 360x180 spherical coverage, VR-ready, first-person human eye-level camera.',
-    'Use the uploaded room photo as a STRICT structural reference: keep room geometry, walls, ceiling, floor, window and door positions, built-ins, furniture layout, proportions and original camera viewpoint unless the user explicitly asks to change them.',
-    'Generation mode: image-to-image with ControlNet depth and lineart from the source photo, then outpainting of the unseen directions, then seam inpainting. Do not generate a random scene from text alone.',
-    'User vision: ' + (description || 'tasteful cinematic interior refresh') + '.',
+    'Create a physically correct 3D architectural visualization and walkthrough of one rectangular room.',
+    'Exact room dimensions: ' + fmt(roomSpec.length) + ' m length x ' + fmt(roomSpec.width) + ' m width x ' + fmt(roomSpec.height) + ' m height. Keep all walls, floor and ceiling proportions.',
+    'Door: ' + SCENE_WALL_LABELS[roomSpec.door.wall] + ' wall, offset ' + fmt(roomSpec.door.offset) + ' m, size ' +
+      fmt(roomSpec.door.width) + ' x ' + fmt(roomSpec.door.height) + ' m.',
+    roomSpec.window.enabled
+      ? 'Window: ' + SCENE_WALL_LABELS[roomSpec.window.wall] + ' wall, offset ' + fmt(roomSpec.window.offset) + ' m, size ' +
+        fmt(roomSpec.window.width) + ' x ' + fmt(roomSpec.window.height) + ' m, sill ' + fmt(roomSpec.window.sill) + ' m.'
+      : 'No window in this room.',
+    'Room type: ' + SCENE_ROOM_LABELS[roomType] + '. User vision: ' + (description || 'functional comfortable interior') + '.',
     'Art direction: ' + profile.name + '. Materials: ' + profile.materials + '. Lighting: ' + profile.light + '. Accents: ' + profile.accents + '.',
-    'Cinematic scene from an interactive movie: physically based materials, realistic global illumination, soft natural shadows, HDR, subtle lived-in narrative details, rich textures, believable depth, no people.',
-    'Seamless left-right and top-bottom edges, no visible camera, no parallax errors, no UI, no text, no watermark.'
+    'Realistic PBR materials, soft shadows, believable scale, furniture placed according to the blueprint, no people.'
   ].join(' ');
 
   var negativePrompt = [
-    'flat single-view image, not equirectangular, wrong aspect ratio, cropped room',
-    'changed wall positions, moved doors or windows, altered ceiling height, rearranged furniture, distorted proportions',
-    'different camera viewpoint, wide-angle distortion, impossible perspective, parallax errors',
-    'visible seams, hard left-right join, pinched poles, stretched floor or ceiling',
-    'cartoon, illustration, anime, low detail, blurry, noisy, artificial plastic materials',
-    'UI, captions, signs, watermark, logo, text, people, extra fingers, deformed objects'
+    'changed room dimensions, moved walls, changed ceiling height',
+    'moved door or window, missing door, missing window, blocked doorway',
+    'flat image, 2D plan instead of 3D, wrong proportions, impossible perspective',
+    'cartoon, illustration, blurry, noisy, distorted furniture, watermark, text, UI, people'
   ].join(', ');
 
   return {
@@ -1343,8 +1579,10 @@ function buildSceneArtDirection(body) {
     catalogStyle: profile.catalogStyle,
     palette: palette,
     description: description,
-    generationMode: happyEnabled() ? 'happyoyster-image-to-world' :
-      (process.env.SCENE_PROVIDER_URL ? 'provider-image-to-image' : 'local-photo-outpaint'),
+    roomSpec: roomSpec,
+    roomType: roomType,
+    layout: layout,
+    generationMode: happyEnabled() ? 'happyoyster-text-to-world' : 'local-blueprint-3d',
     providerAvailable: happyEnabled() || !!process.env.SCENE_PROVIDER_URL
   };
 }
@@ -1454,18 +1692,11 @@ function parseHappyImage(dataUrl) {
   return dataUrl;
 }
 
-function startHappyJob(job, photoDataUrl, callback) {
+function startHappyJob(job, callback) {
   if (!happyEnabled()) {
     job.provider = 'local';
     job.providerStatus = 'unavailable';
-    sceneJobLog(job, 'generation', 'HappyOyster не настроен — используется локальный photo-outpaint');
-    return callback(null, false);
-  }
-  var frame = parseHappyImage(photoDataUrl);
-  if (!frame) {
-    job.provider = 'local';
-    job.providerStatus = 'unavailable';
-    sceneJobLog(job, 'generation', 'Для HappyOyster нужно фото JPEG/PNG/WebP до 6 МБ — используется локальный outpaint', 'warn');
+    sceneJobLog(job, 'generation', 'HappyOyster не настроен — строим локальную 3D-сцену по чертежу');
     return callback(null, false);
   }
   var config = happyConfig();
@@ -1476,8 +1707,7 @@ function startHappyJob(job, photoDataUrl, callback) {
     prompt: buildHappyPrompt(job.artDirection),
     resolution: config.resolution,
     layout: config.layout,
-    narrative: config.narrative,
-    firstFrameImage: { base64: frame, referenceType: 'default' }
+    narrative: config.narrative
   };
   happyRequest('POST', happyApiPath('worlds'), payload, function (error, response) {
     var result = error ? { error: error } : happyData(response);
@@ -1485,7 +1715,7 @@ function startHappyJob(job, photoDataUrl, callback) {
       job.provider = 'local';
       job.providerStatus = 'unavailable';
       job.fallbackReason = result.error.message;
-      sceneJobLog(job, 'generation', 'HappyOyster недоступен: ' + result.error.message + ' — локальный outpaint', 'warn');
+      sceneJobLog(job, 'generation', 'HappyOyster недоступен: ' + result.error.message + ' — локальная 3D-сцена', 'warn');
       return callback(null, false);
     }
     job.provider = 'happyoyster';
@@ -1497,7 +1727,7 @@ function startHappyJob(job, photoDataUrl, callback) {
       kind: 'happyoyster', worldId: job.worldId, firstFrame: job.firstFrame
     } : null;
     sceneJobLog(job, 'generation', 'HappyOyster создал world ' + job.worldId + ', статус ' + job.providerStatus +
-      '; фото использовано как first frame');
+      '; использован текст чертежа без фото');
     if (job.status === 'ready') sceneJobLog(job, 'ready', '3D-мир HappyOyster готов');
     return callback(null, true);
   });
@@ -1529,7 +1759,7 @@ function refreshHappyJob(job, callback) {
         firstFrame: job.firstFrame,
         name: result.data.name || ''
       };
-      sceneJobLog(job, 'ready', '3D-мир HappyOyster готов, можно открывать 360-просмотр');
+      sceneJobLog(job, 'ready', '3D-мир HappyOyster готов, можно открывать 3D-просмотр');
     } else if (job.providerStatus === 'failed') {
       job.status = 'error';
       sceneJobLog(job, 'error', 'HappyOyster не смог построить сцену', 'error');
@@ -1569,16 +1799,20 @@ function handleScene(req, res, pathname, body) {
     var user = requireUser(req, res);
     if (!user) return true;
     var description = String(body.description || '').trim();
-    var photoMeta = body.photoMeta || {};
+    var roomSpec = normaliseSceneRoom(body.roomSpec);
+    var roomError = validateSceneRoom(roomSpec);
     if (!description) {
       sendJson(res, 400, { ok: false, error: 'Добавьте текстовое описание желаемого результата' });
       return true;
     }
-    if (!photoMeta || (!photoMeta.width && !(photoMeta.palette || []).length)) {
-      sendJson(res, 400, { ok: false, error: 'Сначала загрузите фото комнаты' });
+    if (roomError) {
+      sendJson(res, 400, { ok: false, error: roomError });
       return true;
     }
-    var art = buildSceneArtDirection({ description: description, photoMeta: photoMeta });
+    var art = buildSceneArtDirection({
+      description: description, roomSpec: roomSpec,
+      roomType: body.roomType, palette: body.palette
+    });
     console.log('[scene] art-direction для пользователя ' + user.id + ': ' + art.styleName);
     return sendJson(res, 200, { ok: true, artDirection: art });
   }
@@ -1587,11 +1821,18 @@ function handleScene(req, res, pathname, body) {
     var jobUser = requireUser(req, res);
     if (!jobUser) return true;
     var jobDescription = String(body.description || '').trim();
-    var jobMeta = body.photoMeta || {};
-    if (!jobDescription || (!jobMeta.width && !(jobMeta.palette || []).length)) {
-      return sendJson(res, 400, { ok: false, error: 'Нужны фото комнаты и описание' });
+    var jobRoom = normaliseSceneRoom(body.roomSpec);
+    var jobRoomError = validateSceneRoom(jobRoom);
+    if (!jobDescription) {
+      return sendJson(res, 400, { ok: false, error: 'Добавьте текстовое описание желаемого результата' });
     }
-    var jobArt = buildSceneArtDirection({ description: jobDescription, photoMeta: jobMeta });
+    if (jobRoomError) {
+      return sendJson(res, 400, { ok: false, error: jobRoomError });
+    }
+    var jobArt = buildSceneArtDirection({
+      description: jobDescription, roomSpec: jobRoom,
+      roomType: body.roomType, palette: body.palette
+    });
     var job = {
       id: uid('scene'),
       userId: jobUser.id,
@@ -1599,7 +1840,7 @@ function handleScene(req, res, pathname, body) {
       provider: 'local',
       providerStatus: 'unavailable',
       description: jobDescription,
-      photoMeta: jobMeta,
+      roomSpec: jobRoom,
       artDirection: jobArt,
       logs: [],
       stages: [],
@@ -1607,8 +1848,9 @@ function handleScene(req, res, pathname, body) {
       updatedAt: new Date().toISOString()
     };
     sceneJobs[job.id] = job;
-    sceneJobLog(job, 'queued', 'Задача создана, арт-дирекшн сформирован');
-    startHappyJob(job, body.photoDataUrl, function () {
+    sceneJobLog(job, 'queued', 'Чертёж принят: ' + jobRoom.length.toFixed(2) + '×' +
+      jobRoom.width.toFixed(2) + '×' + jobRoom.height.toFixed(2) + ' м, арт-дирекшн сформирован');
+    startHappyJob(job, function () {
       sendJson(res, 201, {
         ok: true,
         jobId: job.id,
@@ -1644,7 +1886,7 @@ function handleScene(req, res, pathname, body) {
     }
     issueHappySession(sessionJob, function (error, session) {
       if (error) return sendJson(res, 400, { ok: false, error: error.message });
-      sceneJobLog(sessionJob, 'viewer', 'Выданы временные учётные данные HappyOyster для 360-просмотра');
+      sceneJobLog(sessionJob, 'viewer', 'Выданы временные учётные данные HappyOyster для 3D-просмотра');
       return sendJson(res, 200, { ok: true, session: session });
     });
     return true;
@@ -1667,8 +1909,8 @@ function handleScene(req, res, pathname, body) {
       sceneJobLog(completeJob, 'error', body.error || 'Результат не прошёл валидацию: ' + (validation.reason || 'неизвестная причина'), 'error');
     } else {
       completeJob.status = 'ready';
-      sceneJobLog(completeJob, 'ready', 'Панорама ' + (validation.width || 0) + '×' + (validation.height || 0) +
-        ' принята: 2:1=' + validation.aspectOk + ', швы=' + validation.seamsOk + ', структура=' + validation.structureOk);
+      sceneJobLog(completeJob, 'ready', '3D-сцена по чертежу принята: геометрия=' + validation.geometryOk +
+        ', проёмы=' + validation.openingsOk + ', предметов=' + (validation.objects || 0));
     }
     return sendJson(res, 200, { ok: completeJob.status !== 'error', job: completeJob });
   }
@@ -1771,7 +2013,7 @@ server.listen(PORT, function () {
   console.log(config.token ? 'Интеграция с Лемана ПРО B2B API включена' : 'Демо-режим каталога (токен не задан)');
   console.log(happyEnabled()
     ? 'HappyOyster подключён: ' + happyConfig().host
-    : 'HappyOyster не настроен — 3D-сцена строится локальным photo-outpaint');
+    : 'HappyOyster не настроен — 3D-сцена строится локально по чертежу комнаты');
   console.log('Демо-аккаунты: пользователь user@decormatch.ru / user123');
   console.log('              администратор admin@decormatch.ru / admin123');
   console.log('              разработчик developer@decormatch.ru / dev123');
