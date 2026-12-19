@@ -1,36 +1,40 @@
 {
   "name": "Тёплые коллекции",
   "version": "1.0.0",
-  "description": "Контентный плагин: вазы и текстиль в тёплой палитре",
+  "description": "Контентный плагин: реальные товары Лемана ПРО в тёплой палитре",
   "author": "DecorMatch plugin developer",
   "products": [
     {
       "id": "plugin-warm-vase",
-      "name": "Ваза керамическая Amber glow",
+      "name": "Ваза Падерборн 30 см цвет прозрачный",
       "category": "decor",
       "categoryName": "Коллекция «Тёплые вечера»",
       "styles": ["scandinavian", "minimalism"],
-      "color": "#c08d5f",
-      "colorName": "Янтарь",
-      "material": "Керамика",
-      "price": 2390,
+      "color": "#dfe7ea",
+      "colorName": "Прозрачный",
+      "material": "Стекло",
+      "price": 626,
       "tags": ["ваза", "гостиная", "стол"],
-      "image": "/images/plugin-warm-vase.svg",
-      "url": "https://lemanapro.ru/catalogue/vazy/"
+      "description": "Стеклянная ваза Падерборн высотой 30 см, прозрачная, арт. 82223416.",
+      "source": "lemanapro",
+      "image": "https://cdn.lemanapro.ru/lmru/image/upload/dpr_2.0/f_auto/q_auto/w_600/h_600/c_pad/b_white/d_photoiscoming.png/v1776091724/lmcode/ri_eRNcCjEOSuJE2Ap7HNg/82223416.jpg",
+      "url": "https://lemanapro.ru/product/vaza-paderborn-30-sm-cvet-prozrachnyy-82223416/"
     },
     {
       "id": "plugin-warm-plaid",
-      "name": "Плед хлопковый Warm sand",
+      "name": "Плед Line 150x200 см велсофт цвет экрю Cream 5",
       "category": "decor",
       "categoryName": "Коллекция «Тёплые вечера»",
       "styles": ["scandinavian", "minimalism"],
-      "color": "#d8c9b2",
-      "colorName": "Песочный",
-      "material": "Хлопок",
-      "price": 2190,
+      "color": "#e6ddcc",
+      "colorName": "Экрю",
+      "material": "Велсофт",
+      "price": 1424,
       "tags": ["плед", "гостиная", "диван"],
-      "image": "/images/plugin-warm-plaid.svg",
-      "url": "https://lemanapro.ru/catalogue/pledy/"
+      "description": "Плед Line 150×200 см из велсофта, цвет экрю Cream 5, арт. 89025380.",
+      "source": "lemanapro",
+      "image": "https://cdn.lemanapro.ru/lmru/image/upload/dpr_2.0/f_auto/q_auto/w_600/h_600/c_pad/b_white/d_photoiscoming.png/v1786707675/lmcode/LZJP2Aq7a0eF_bEM9hqeyQ/89025380.jpg",
+      "url": "https://lemanapro.ru/product/pled-line-150x200-sm-velsoft-cvet-ekryu-cream-5-89025380/"
     }
   ]
 }

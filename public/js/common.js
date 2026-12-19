@@ -287,6 +287,7 @@
       '<div class="product-title">' + escapeHtml(product.name) + '</div>' +
       '<div class="product-meta"><span class="swatch" style="background:' + escapeHtml(product.color) + '"></span>' +
       escapeHtml(product.colorName || product.color) + ' · ' + escapeHtml(product.material || '') + '</div>' +
+      (product.description ? '<p class="product-desc">' + escapeHtml(product.description) + '</p>' : '') +
       '<div class="chips">' + styles + '</div>' +
       '<div class="product-price">' + window.formatPrice(product.price) + '</div>' +
       '<button class="btn btn-primary btn-sm" data-add="' + escapeHtml(product.id) + '">' +
@@ -315,7 +316,7 @@
       if (!container) return;
       var isApi = data.source === 'lemanapro';
       container.innerHTML = '<span class="badge ' + (isApi ? 'badge-blue' : '') + '">' +
-        (isApi ? 'Каталог Лемана ПРО' : 'Демо-каталог') + '</span> ' +
+        (isApi ? 'Каталог Лемана ПРО' : 'Выборка Лемана ПРО') + '</span> ' +
         '<span class="small muted">' + escapeHtml(data.message || '') + '</span>';
     }).catch(function () { /* статус не критичен */ });
   };

@@ -592,6 +592,7 @@ function pluginProducts() {
         material: product.material || 'Не указан',
         price: Number(product.price) || 0,
         tags: product.tags || [],
+        description: product.description || '',
         url: product.url || '#',
         image: product.image || '',
         source: 'plugin:' + (manifest.name || plugin.id),
@@ -1305,8 +1306,9 @@ function buildSceneArtDirection(body) {
     catalogStyle: profile.catalogStyle,
     palette: palette,
     description: description,
-    generationMode: process.env.SCENE_PROVIDER_URL ? 'provider-image-to-image' : 'local-photo-outpaint',
-    providerAvailable: !!process.env.SCENE_PROVIDER_URL
+    generationMode: happyEnabled() ? 'happyoyster-image-to-world' :
+      (process.env.SCENE_PROVIDER_URL ? 'provider-image-to-image' : 'local-photo-outpaint'),
+    providerAvailable: happyEnabled() || !!process.env.SCENE_PROVIDER_URL
   };
 }
 
@@ -1320,6 +1322,209 @@ function sceneJobLog(job, stage, message, level) {
   job.logs.push(entry);
   job.stages.push(entry);
   console.log('[scene] ' + job.id + ' [' + stage + '] ' + message);
+}
+
+/* ---------- HappyOyster: серверная часть 3D/360-сцены ----------
+ * Первичный ключ остаётся на сервере. Браузер получает только короткоживущий
+ * temporary API key и одноразовый ticket для входа в уже готовый world.
+ */
+
+function happyConfig() {
+  var workspace = process.env.HAPPYOYSTER_WORKSPACE_ID || '';
+  var region = process.env.HAPPYOYSTER_REGION || 'ap-southeast-1';
+  return {
+    key: process.env.DASHSCOPE_API_KEY || process.env.HAPPYOYSTER_API_KEY || '',
+    workspace: workspace,
+    host: process.env.HAPPYOYSTER_API_HOST || (workspace ? workspace + '.' + region + '.maas.aliyuncs.com' : ''),
+    model: process.env.HAPPYOYSTER_MODEL || 'happyoyster-1.0-directing',
+    resolution: process.env.HAPPYOYSTER_RESOLUTION || '720p',
+    layout: process.env.HAPPYOYSTER_LAYOUT || 'Stable',
+    narrative: process.env.HAPPYOYSTER_NARRATIVE || 'Calm'
+  };
+}
+
+function happyEnabled() {
+  var config = happyConfig();
+  return !!(config.key && config.host && /^sk-/.test(config.key));
+}
+
+function happyApiPath(suffix) {
+  return '/api/v2/apps/happyoyster-1.0-directing/openapi/v1/' + suffix;
+}
+
+function happyRequest(method, requestPath, payload, callback) {
+  var config = happyConfig();
+  if (!config.key || !config.host) {
+    return callback(new Error('HappyOyster не настроен: нужны DASHSCOPE_API_KEY и HAPPYOYSTER_WORKSPACE_ID'));
+  }
+  var body = payload == null ? null : JSON.stringify(payload);
+  var headers = {
+    'Authorization': 'Bearer ' + config.key,
+    'Accept': 'application/json'
+  };
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+    headers['Content-Length'] = Buffer.byteLength(body, 'utf8');
+  }
+  var options = {
+    hostname: config.host,
+    port: 443,
+    path: requestPath,
+    method: method,
+    headers: headers,
+    timeout: 30000
+  };
+  var request = https.request(options, function (response) {
+    var chunks = '';
+    response.setEncoding('utf8');
+    response.on('data', function (chunk) { chunks += chunk; });
+    response.on('end', function () {
+      var parsed = null;
+      try { parsed = JSON.parse(chunks); } catch (e) {
+        return callback(new Error('HappyOyster вернул некорректный JSON: ' + chunks.slice(0, 160)));
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return callback(new Error('HappyOyster HTTP ' + response.statusCode + ': ' + (parsed.message || parsed.error || '')));
+      }
+      return callback(null, parsed);
+    });
+  });
+  request.on('timeout', function () { request.destroy(new Error('Таймаут запроса к HappyOyster')); });
+  request.on('error', callback);
+  if (body) request.write(body, 'utf8');
+  request.end();
+}
+
+function happyData(response) {
+  if (!response || response.code !== 0 || !response.data) {
+    return { error: new Error((response && response.message) || 'HappyOyster отклонил запрос') };
+  }
+  return { data: response.data };
+}
+
+function buildHappyPrompt(artDirection) {
+  var prompt = String(artDirection && artDirection.positivePrompt || '').trim();
+  var negative = String(artDirection && artDirection.negativePrompt || '').trim();
+  if (negative) prompt += ' Avoid: ' + negative;
+  return prompt.slice(0, 2000);
+}
+
+function parseHappyImage(dataUrl) {
+  var match = /^data:image\/(jpe?g|png|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(String(dataUrl || ''));
+  if (!match) return null;
+  var buffer = Buffer.from(match[2], 'base64');
+  if (!buffer.length || buffer.length >= 6 * 1024 * 1024) return null;
+  return dataUrl;
+}
+
+function startHappyJob(job, photoDataUrl, callback) {
+  if (!happyEnabled()) {
+    job.provider = 'local';
+    job.providerStatus = 'unavailable';
+    sceneJobLog(job, 'generation', 'HappyOyster не настроен — используется локальный photo-outpaint');
+    return callback(null, false);
+  }
+  var frame = parseHappyImage(photoDataUrl);
+  if (!frame) {
+    job.provider = 'local';
+    job.providerStatus = 'unavailable';
+    sceneJobLog(job, 'generation', 'Для HappyOyster нужно фото JPEG/PNG/WebP до 6 МБ — используется локальный outpaint', 'warn');
+    return callback(null, false);
+  }
+  var config = happyConfig();
+  var payload = {
+    async: true,
+    creationModel: 'simple',
+    eventStyle: 'normal',
+    prompt: buildHappyPrompt(job.artDirection),
+    resolution: config.resolution,
+    layout: config.layout,
+    narrative: config.narrative,
+    firstFrameImage: { base64: frame, referenceType: 'default' }
+  };
+  happyRequest('POST', happyApiPath('worlds'), payload, function (error, response) {
+    var result = error ? { error: error } : happyData(response);
+    if (result.error) {
+      job.provider = 'local';
+      job.providerStatus = 'unavailable';
+      job.fallbackReason = result.error.message;
+      sceneJobLog(job, 'generation', 'HappyOyster недоступен: ' + result.error.message + ' — локальный outpaint', 'warn');
+      return callback(null, false);
+    }
+    job.provider = 'happyoyster';
+    job.worldId = result.data.encryptedWorldId;
+    job.providerStatus = result.data.status || 'generating';
+    job.firstFrame = result.data.firstFrame || null;
+    job.status = job.providerStatus === 'ready' ? 'ready' : 'generating';
+    job.result = job.status === 'ready' ? {
+      kind: 'happyoyster', worldId: job.worldId, firstFrame: job.firstFrame
+    } : null;
+    sceneJobLog(job, 'generation', 'HappyOyster создал world ' + job.worldId + ', статус ' + job.providerStatus +
+      '; фото использовано как first frame');
+    if (job.status === 'ready') sceneJobLog(job, 'ready', '3D-мир HappyOyster готов');
+    return callback(null, true);
+  });
+}
+
+function refreshHappyJob(job, callback) {
+  if (job.provider !== 'happyoyster' || !job.worldId || job.providerStatus !== 'generating') return callback();
+  if (Date.now() - new Date(job.lastProviderPoll || 0).getTime() < 3000) return callback();
+  job.lastProviderPoll = new Date().toISOString();
+  var requestPath = happyApiPath('worlds/build-status') + '?encryptedWorldId=' + encodeURIComponent(job.worldId);
+  happyRequest('GET', requestPath, null, function (error, response) {
+    var result = error ? { error: error } : happyData(response);
+    if (result.error) {
+      sceneJobLog(job, 'generation', 'Опрос HappyOyster: ' + result.error.message, 'warn');
+      return callback();
+    }
+    var previous = job.providerStatus;
+    job.providerStatus = result.data.status || previous;
+    job.firstFrame = result.data.firstFrame || job.firstFrame;
+    job.updatedAt = new Date().toISOString();
+    if (job.providerStatus !== previous) {
+      sceneJobLog(job, 'generation', 'HappyOyster: ' + previous + ' → ' + job.providerStatus);
+    }
+    if (job.providerStatus === 'ready') {
+      job.status = 'ready';
+      job.result = {
+        kind: 'happyoyster',
+        worldId: job.worldId,
+        firstFrame: job.firstFrame,
+        name: result.data.name || ''
+      };
+      sceneJobLog(job, 'ready', '3D-мир HappyOyster готов, можно открывать 360-просмотр');
+    } else if (job.providerStatus === 'failed') {
+      job.status = 'error';
+      sceneJobLog(job, 'error', 'HappyOyster не смог построить сцену', 'error');
+    }
+    return callback();
+  });
+}
+
+function issueHappySession(job, callback) {
+  if (job.provider !== 'happyoyster' || job.providerStatus !== 'ready' || !job.worldId) {
+    return callback(new Error('3D-мир HappyOyster ещё не готов'));
+  }
+  var config = happyConfig();
+  var credentialPath = happyApiPath('worlds/get-travel-credential');
+  var tokenPath = '/api/v1/tokens?expire_in_seconds=1800';
+  happyRequest('POST', credentialPath, { encryptedWorldId: job.worldId }, function (credentialError, credentialResponse) {
+    var credentialResult = credentialError ? { error: credentialError } : happyData(credentialResponse);
+    if (credentialResult.error) return callback(credentialResult.error);
+    happyRequest('POST', tokenPath, null, function (tokenError, tokenResponse) {
+      if (tokenError) return callback(tokenError);
+      if (!tokenResponse || !tokenResponse.token) return callback(new Error('HappyOyster не выдал temporary API key'));
+      return callback(null, {
+        ticket: credentialResult.data.ticket,
+        token: tokenResponse.token,
+        apiHost: config.host,
+        model: config.model,
+        expiresIn: credentialResult.data.expiresIn || 1800,
+        encryptedWorldId: job.worldId,
+        firstFrame: job.firstFrame || null
+      });
+    });
+  });
 }
 
 function handleScene(req, res, pathname, body) {
@@ -1354,6 +1559,8 @@ function handleScene(req, res, pathname, body) {
       id: uid('scene'),
       userId: jobUser.id,
       status: 'queued',
+      provider: 'local',
+      providerStatus: 'unavailable',
       description: jobDescription,
       photoMeta: jobMeta,
       artDirection: jobArt,
@@ -1364,7 +1571,16 @@ function handleScene(req, res, pathname, body) {
     };
     sceneJobs[job.id] = job;
     sceneJobLog(job, 'queued', 'Задача создана, арт-дирекшн сформирован');
-    return sendJson(res, 201, { ok: true, jobId: job.id, artDirection: jobArt });
+    startHappyJob(job, body.photoDataUrl, function () {
+      sendJson(res, 201, {
+        ok: true,
+        jobId: job.id,
+        artDirection: jobArt,
+        provider: job.provider,
+        providerStatus: job.providerStatus
+      });
+    });
+    return true;
   }
 
   var jobMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)$/);
@@ -1375,7 +1591,26 @@ function handleScene(req, res, pathname, body) {
     if (!existing || existing.userId !== readUser.id) {
       return sendJson(res, 404, { ok: false, error: 'Задача не найдена' });
     }
-    return sendJson(res, 200, { ok: true, job: existing });
+    refreshHappyJob(existing, function () {
+      sendJson(res, 200, { ok: true, job: existing });
+    });
+    return true;
+  }
+
+  var sessionMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)\/session$/);
+  if (sessionMatch && req.method === 'POST') {
+    var sessionUser = requireUser(req, res);
+    if (!sessionUser) return true;
+    var sessionJob = sceneJobs[decodeURIComponent(sessionMatch[1])];
+    if (!sessionJob || sessionJob.userId !== sessionUser.id) {
+      return sendJson(res, 404, { ok: false, error: 'Задача не найдена' });
+    }
+    issueHappySession(sessionJob, function (error, session) {
+      if (error) return sendJson(res, 400, { ok: false, error: error.message });
+      sceneJobLog(sessionJob, 'viewer', 'Выданы временные учётные данные HappyOyster для 360-просмотра');
+      return sendJson(res, 200, { ok: true, session: session });
+    });
+    return true;
   }
 
   var completeMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)\/complete$/);
@@ -1497,6 +1732,9 @@ var server = http.createServer(function (req, res) {
 server.listen(PORT, function () {
   console.log('DecorMatch запущен: http://localhost:' + PORT);
   console.log(config.token ? 'Интеграция с Лемана ПРО B2B API включена' : 'Демо-режим каталога (токен не задан)');
+  console.log(happyEnabled()
+    ? 'HappyOyster подключён: ' + happyConfig().host
+    : 'HappyOyster не настроен — 3D-сцена строится локальным photo-outpaint');
   console.log('Демо-аккаунты: пользователь user@decormatch.ru / user123');
   console.log('              администратор admin@decormatch.ru / admin123');
   console.log('              разработчик developer@decormatch.ru / dev123');

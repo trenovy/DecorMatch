@@ -35,7 +35,15 @@
             <button class="chip chip-btn" type="button">дофаминовые цвета</button>
           </div>
           <button class="btn btn-primary mt-24" id="ai-generate" style="width:100%">Сгенерировать 3D-идею</button>
-          <div class="error-text hidden mt-16" id="ai-error"></div>
+          <div class="scene-stage-list mt-16" id="scene-stages" aria-label="Этапы генерации">
+            <span class="scene-stage" data-stage="upload">Фото</span>
+            <span class="scene-stage" data-stage="analysis">Анализ</span>
+            <span class="scene-stage" data-stage="generation">Генерация</span>
+            <span class="scene-stage" data-stage="seams">Швы</span>
+            <span class="scene-stage" data-stage="ready">Готово</span>
+          </div>
+          <div class="small muted mt-8" id="scene-status">Загрузите фото и опишите пожелания</div>
+          <div class="error-text hidden mt-16" id="scene-error"></div>
         </div>
 
         <div class="card panel-lg">
@@ -50,8 +58,16 @@
 
           <div class="hidden" id="ai-result">
             <div id="ai-analysis"></div>
+            <div class="scene-report mt-16">
+              <div id="scene-brief" class="scene-brief"></div>
+              <details class="scene-details mt-16">
+                <summary class="small">Промпты и что остаётся неизменным</summary>
+                <div id="scene-prompts" class="scene-prompts mt-16"></div>
+              </details>
+              <div id="scene-validation" class="scene-validation mt-16"></div>
+            </div>
             <div class="inline mt-16">
-              <button class="btn btn-primary" id="ai-immersive-open" type="button">Погрузиться в дизайн</button>
+              <button class="btn btn-primary" id="ai-immersive-open" type="button">Погрузиться в 360°</button>
               <button class="btn btn-outline" id="ai-save-open" type="button">Сохранить проект</button>
             </div>
             <div id="ai-products" class="mt-24"></div>
@@ -65,13 +81,14 @@
   <div class="immersive hidden" id="ai-immersive" role="dialog" aria-label="3D-просмотр комнаты">
     <div class="immersive-stage" id="immersive-stage">
       <div class="immersive-layer" id="immersive-layer"></div>
+      <video id="happy-video" class="happy-video hidden" playsinline autoplay muted></video>
       <div class="immersive-vignette"></div>
       <div class="immersive-top">
-        <div><span class="badge badge-blue">AI-дизайн</span><h2 id="immersive-title">Ваша комната</h2></div>
+        <div><span class="badge badge-blue" id="immersive-badge">360° панорама</span><h2 id="immersive-title">Ваша комната</h2></div>
         <button class="immersive-close" id="immersive-close" type="button" aria-label="Закрыть">✕</button>
       </div>
       <div class="immersive-bottom">
-        <p class="small">Перетащите, чтобы осмотреться · колесо мыши — приближение</p>
+        <p class="small" id="immersive-hint">Перетащите, чтобы осмотреться · колесо мыши — приближение</p>
         <div class="inline">
           <button class="btn btn-outline" id="immersive-left" type="button">←</button>
           <button class="btn btn-outline" id="immersive-zoom-in" type="button">＋</button>
@@ -115,6 +132,8 @@
   <div id="site-footer"></div>
   <script src="/js/api.js"></script>
   <script src="/js/common.js"></script>
+  <script src="/js/scene-pipeline.js"></script>
+  <script src="/js/pano-viewer.js"></script>
   <script src="/js/ai-room-page.js"></script>
 </body>
 </html>

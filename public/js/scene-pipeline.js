@@ -118,7 +118,7 @@
 
         var notes = [];
         notes.push(brightness > 0.55 ? 'светлый кадр с выраженным естественным светом' : 'кадр с низким ключевым светом');
-        notes.push(edgeDensity > 0.08 ? 'много мелких деталей и текстаured поверхностей' : 'крупные спокойные поверхности');
+        notes.push(edgeDensity > 0.08 ? 'много мелких деталей и текстурированных поверхностей' : 'крупные спокойные поверхности');
         notes.push(bottom[0] + bottom[1] + bottom[2] > middle[0] + middle[1] + middle[2]
           ? 'нижняя зона теплее средней — вероятна деревянная отделка пола'
           : 'нижняя зона прохладнее — вероятен каменный или тёмный пол');
@@ -277,13 +277,38 @@
     });
   }
 
+  /* HappyOyster принимает first frame только Landscape 1.5–2.0 и до 6 МБ.
+   * Фото вписывается без обрезки: геометрия и точка съёмки не меняются. */
+  function prepareHappyFrame(photoDataUrl, meta) {
+    return loadImage(photoDataUrl).then(function (photo) {
+      var W = 1280;
+      var H = 720;
+      var canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      var ctx = canvas.getContext('2d');
+      var background = (meta && meta.regions && meta.regions.middle) ||
+        (meta && meta.palette && meta.palette[0]) || '#ded5c7';
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, W, H);
+
+      var scale = Math.min(W / photo.naturalWidth, H / photo.naturalHeight);
+      var width = photo.naturalWidth * scale;
+      var height = photo.naturalHeight * scale;
+      var x = (W - width) / 2;
+      var y = (H - height) / 2;
+      ctx.drawImage(photo, x, y, width, height);
+      return canvas.toDataURL('image/jpeg', 0.86);
+    });
+  }
+
   function xFromLon(lon, W) { return (lon + PI) / TAU * W; }
 
   function drawNarrativeDetails(ctx, W, H, styleKey, wall, floor) {
     ctx.save();
     ctx.lineJoin = 'round';
 
-    /*反复*/
+    /* Симметричные детали по бокам от исходного кадра */
     [xFromLon(-0.82 * PI, W), xFromLon(0.82 * PI, W)].forEach(function (cx, index) {
       var y = H * 0.39;
       ctx.fillStyle = styleKey === 'neon' ? 'rgba(79,227,255,.16)' : 'rgba(86,60,38,.75)';
@@ -372,6 +397,7 @@
   window.ScenePipeline = {
     analysePhoto: analysePhoto,
     generatePanorama: generatePanorama,
+    prepareHappyFrame: prepareHappyFrame,
     loadImage: loadImage
   };
 })();

@@ -18,7 +18,8 @@
           '<img ' + window.imageAttrs(product.image, product.name, product.color) + ' alt="">' +
           '<div class="grow"><div class="name">' + window.escapeHtml(product.name) + '</div>' +
           '<div class="meta">' + window.escapeHtml(window.label('category', product.category)) +
-          ' · ' + item.quantity + ' шт.</div></div>' +
+          ' · ' + item.quantity + ' шт.</div>' +
+          (product.description ? '<div class="small muted">' + window.escapeHtml(product.description) + '</div>' : '') + '</div>' +
           '<div class="strong">' + window.formatPrice(line) + '</div></div>';
       }).join('');
       var total = items.reduce(function (sum, item) {
@@ -69,7 +70,8 @@
         if (!product) return '';
         return '<div class="line-item"><img ' + window.imageAttrs(product.image, product.name, product.color) + ' alt="">' +
           '<div class="grow"><div class="name">' + window.escapeHtml(product.name) + '</div>' +
-          '<div class="meta">' + item.quantity + ' шт.</div></div>' +
+          '<div class="meta">' + item.quantity + ' шт.</div>' +
+          (product.description ? '<div class="small muted">' + window.escapeHtml(product.description) + '</div>' : '') + '</div>' +
           '<div class="strong">' + window.formatPrice(product.price * item.quantity) + '</div>' +
           '<button class="btn btn-ghost btn-sm" data-guest-remove="' + window.escapeHtml(item.productId) + '">✕</button></div>';
       }).join('');
