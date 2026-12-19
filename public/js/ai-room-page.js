@@ -356,11 +356,17 @@
     pending.classList.add('hidden');
     resultBox.classList.remove('hidden');
 
-    return window.apiPost('/api/recommendations', {
+    var roomSelect = document.getElementById('save-room');
+    var request = {
       style: lastResult.style,
-      room: 'living',
-      palette: lastResult.colors
-    }).then(function (data) {
+      room: roomSelect ? roomSelect.value : 'living',
+      palette: lastResult.colors,
+      category: 'decor',
+      decorOnly: true
+    };
+    if (lastResult.colors.length) request.photo = true;
+
+    return window.apiPost('/api/recommendations', request).then(function (data) {
       renderProducts((data.products || []).slice(0, 4));
     }).catch(function () {
       renderProducts([]);
@@ -377,7 +383,7 @@
       selectedIds[product.id] = true;
     });
     productsBox.innerHTML = items.length
-      ? '<h4>Товары для этой идеи</h4><div class="grid grid-2">' + items.map(function (product) {
+      ? '<h4>Реальные товары каталога в сцене</h4><div class="grid grid-2">' + items.map(function (product) {
         return '<div class="line-item"><img ' + window.imageAttrs(product.image, product.name, product.color) + ' alt="">' +
           '<div class="grow"><div class="name">' + escape(product.name) + '</div>' +
           '<div class="meta">' + window.formatPrice(product.price) + '</div>' +

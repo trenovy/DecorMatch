@@ -194,16 +194,15 @@
       var image = ctx.createImageData(W, H);
       var out = image.data;
 
-      var fovV = 55 * PI / 180;
-      var tanV = Math.tan(fovV / 2);
-      var tanH = tanV * (meta.aspect || 1.5);
-      var cosHalf = Math.cos(Math.atan(tanH));
+      /* Фото разворачивается на весь 360°: зеркально повторяем кадр по экватору,
+       * чтобы шов на 0°/360° совпадал, а исходная геометрия оставалась видимой
+       * в каждом направлении. У полюсов плавно переходим к цвету стены/пола. */
       var preserved = 0;
+      var repeats = 4;
 
       for (var y = 0; y < H; y++) {
         var t = (y + 0.5) / H;
-        var lat = PI / 2 - t * PI;
-        var poleFade = Math.min(1, t * 10, (1 - t) * 10);
+        var poleFade = Math.min(1, t / 0.12, (1 - t) / 0.12);
         for (var x = 0; x < W; x++) {
           var lon = ((x + 0.5) / W) * TAU - PI;
           var base;
@@ -212,7 +211,7 @@
           else base = mix(floor, brighten(floor, -28), smoothstep((t - 0.72) / 0.28) * 0.45);
 
           if (styleKey === 'neon' && t > 0.28 && t < 0.86) {
-            var glow = (Math.sin(lon * 3 + t * 11) + 1) / 2;
+            var glow = (Math.sin(lon * 4 + t * 11) + 1) / 2;
             base = mix(base, glow > 0.5 ? [255, 79, 163] : [79, 227, 255], glow * 0.2 * poleFade);
           } else if (styleKey === 'hermitage' && (Math.abs(t - 0.3) < 0.008 || Math.abs(t - 0.72) < 0.008)) {
             base = mix(base, [226, 190, 106], 0.75);
@@ -224,33 +223,21 @@
             base = mix(base, [143, 169, 129], (Math.sin(lon * 2) + 1) * 0.05 * poleFade);
           }
 
-          var noise = (fract(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) - 0.5) * 14 * poleFade;
+          var noise = (fract(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) - 0.5) * 7 * poleFade;
           var idx = (y * W + x) * 4;
 
-          /* Central photo region: точная геометрия, мебель и точка съёмки остаются из фото */
-          var cl = Math.cos(lat);
-          var dx = cl * Math.sin(lon);
-          var dy = Math.sin(lat);
-          var dz = cl * Math.cos(lon);
-          var alpha = 0;
-          var sx = 0;
-          var sy = 0;
-          if (dz > cosHalf) {
-            var ndcX = (dx / dz) / tanH;
-            var ndcY = (dy / dz) / tanV;
-            if (Math.abs(ndcX) <= 1 && Math.abs(ndcY) <= 1) {
-              sx = clamp(Math.floor((ndcX + 1) / 2 * sw), 0, sw - 1);
-              sy = clamp(Math.floor((1 - ndcY) / 2 * sh), 0, sh - 1);
-              alpha = smoothstep((dz - cosHalf) / 0.1);
-            }
-          }
-
-          if (alpha > 0) {
-            var si = (sy * sw + sx) * 4;
-            var graded = styleGrade([src[si], src[si + 1], src[si + 2]], styleKey);
-            base = mix(base, graded, alpha);
-            if (alpha > 0.5) preserved++;
-          }
+          /* Зеркальная развёртка кадра по всей окружности: source[x] повторяется
+           * 4 раза, на стыках соседние пиксели почти одинаковы. */
+          var phase = ((x + 0.5) / W) * repeats;
+          var frac = phase - Math.floor(phase);
+          var u = frac < 0.5 ? frac * 2 : (1 - frac) * 2;
+          var sx = clamp(Math.floor(u * (sw - 1)), 0, sw - 1);
+          var sy = clamp(Math.floor(t * (sh - 1)), 0, sh - 1);
+          var si = (sy * sw + sx) * 4;
+          var graded = styleGrade([src[si], src[si + 1], src[si + 2]], styleKey);
+          var alpha = 0.9 * poleFade;
+          base = mix(base, graded, alpha);
+          if (alpha > 0.5) preserved++;
 
           out[idx] = clamp(base[0] + noise, 0, 255);
           out[idx + 1] = clamp(base[1] + noise, 0, 255);
@@ -260,10 +247,10 @@
       }
 
       ctx.putImageData(image, 0, 0);
-      drawNarrativeDetails(ctx, W, H, styleKey, wall, floor);
+      /* Синтетических предметов нет: товары в сцене берутся только из каталога. */
 
       var validation = validateCanvas(canvas);
-      validation.structureOk = preserved / (W * H) > 0.025;
+      validation.structureOk = preserved / (W * H) > 0.5;
       validation.preservedRatio = preserved / (W * H);
       validation.ok = validation.aspectOk && validation.seamsOk && validation.structureOk;
 
@@ -300,55 +287,6 @@
       ctx.drawImage(photo, x, y, width, height);
       return canvas.toDataURL('image/jpeg', 0.86);
     });
-  }
-
-  function xFromLon(lon, W) { return (lon + PI) / TAU * W; }
-
-  function drawNarrativeDetails(ctx, W, H, styleKey, wall, floor) {
-    ctx.save();
-    ctx.lineJoin = 'round';
-
-    /* Симметричные детали по бокам от исходного кадра */
-    [xFromLon(-0.82 * PI, W), xFromLon(0.82 * PI, W)].forEach(function (cx, index) {
-      var y = H * 0.39;
-      ctx.fillStyle = styleKey === 'neon' ? 'rgba(79,227,255,.16)' : 'rgba(86,60,38,.75)';
-      ctx.fillRect(cx - 58, y - 40, 116, 80);
-      ctx.strokeStyle = styleKey === 'hermitage' ? '#d8b065' : 'rgba(245,235,215,.75)';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(cx - 58, y - 40, 116, 80);
-      ctx.fillStyle = index ? 'rgba(143,169,129,.65)' : 'rgba(214,150,104,.65)';
-      ctx.fillRect(cx - 46, y - 28, 92, 56);
-    });
-
-    /* Растение у стены */
-    var px = xFromLon(0.68 * PI, W);
-    var py = H * 0.7;
-    ctx.fillStyle = 'rgba(150,110,75,.85)';
-    ctx.beginPath();
-    ctx.moveTo(px - 24, py); ctx.lineTo(px + 24, py); ctx.lineTo(px + 17, py + 52); ctx.lineTo(px - 17, py + 52);
-    ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#5f9257';
-    ctx.lineWidth = 7;
-    [[-42, -68], [40, -74], [-30, -96], [32, -102], [0, -120]].forEach(function (leaf) {
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px + leaf[0] * 0.4, py + leaf[1] * 0.5, px + leaf[0], py + leaf[1]);
-      ctx.stroke();
-    });
-
-    /* Торшер */
-    var lx = xFromLon(-0.7 * PI, W);
-    var ly = H * 0.7;
-    ctx.strokeStyle = 'rgba(70,60,50,.8)';
-    ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(lx, ly + 40); ctx.lineTo(lx, ly - 80); ctx.stroke();
-    ctx.fillStyle = styleKey === 'neon' ? 'rgba(255,79,163,.6)' : 'rgba(255,235,190,.85)';
-    ctx.beginPath();
-    ctx.moveTo(lx - 32, ly - 80); ctx.lineTo(lx + 32, ly - 80);
-    ctx.lineTo(lx + 22, ly - 125); ctx.lineTo(lx - 22, ly - 125);
-    ctx.closePath(); ctx.fill();
-
-    ctx.restore();
   }
 
   function validateCanvas(canvas) {

@@ -305,6 +305,14 @@ h3 { font-size: 19px; }
 }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 
+/* Обязательное сохранение после подбора по фото */
+.match-save-bar {
+  position: sticky; top: 12px; z-index: 6;
+  border-color: #d9a58c; box-shadow: 0 12px 28px rgba(80, 48, 30, .12);
+}
+.match-save-bar .field-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.match-save-bar .product-card label.inline { cursor: pointer; }
+
 .empty {
   padding: 48px 24px; text-align: center; color: var(--muted);
   border: 1px dashed var(--line); border-radius: var(--radius); background: #fff;

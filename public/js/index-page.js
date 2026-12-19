@@ -14,7 +14,7 @@
     return '<div class="hero-grid"><div>' +
       '<span class="eyebrow">Дизайн по вашей палитре</span>' +
       '<h1>Декор, который<br>подходит к вашей комнате</h1>' +
-      '<p class="lead">DecorMatch помогает подобрать отделку, мебель и декор по фотографии помещения, цветовой палитре и стилю. Проекты, список покупок и 3D-идеи ремонта — в личном кабинете.</p>' +
+      '<p class="lead">DecorMatch помогает подобрать декор-украшения по фотографии помещения: вазы, светильники, часы, картины и зеркала. Проекты, список покупок и 3D-идеи ремонта — в личном кабинете.</p>' +
       '<div class="hero-points"><span><i class="dot"></i> Анализ фото в браузере</span>' +
       '<span><i class="dot"></i> До 20 рекомендаций</span><span><i class="dot"></i> Проекты и экспорт в PDF</span></div>' +
       '<div class="inline mt-32"><a class="btn btn-primary" href="/login.html">Войти в систему</a></div>' +
@@ -78,6 +78,9 @@
 
   function initPhotoPicker() {
     var selectedPalette = [];
+    var photoReady = false;
+    var photoName = '';
+    var matchButton = document.getElementById('match-btn');
     var presetContainer = document.getElementById('preset-palettes');
     var swatchesContainer = document.getElementById('palette-swatches');
     var preview = document.getElementById('preview');
@@ -155,18 +158,23 @@
     function handleFile(file) {
       showError('');
       if (!file) return;
+      photoReady = false;
+      photoName = file.name || '';
+      matchButton.disabled = true;
       preview.classList.remove('hidden');
       previewImage.src = URL.createObjectURL(file);
       document.getElementById('palette-hint').textContent = 'Извлекаем цвета…';
       window.extractPalette(file, 5, function (err, colors) {
         if (err) {
           showError(err.message);
-          document.getElementById('palette-hint').textContent = 'Не удалось извлечь палитру, выберите готовую';
+          document.getElementById('palette-hint').textContent = 'Не удалось извлечь палитру. Загрузите другое фото';
           return;
         }
         window.__presetColors = colors;
         setPalette(colors, 'Цвета извлечены из фотографии');
         paintSwatches(presetContainer, colors, true);
+        photoReady = true;
+        matchButton.disabled = false;
       });
     }
 
@@ -188,13 +196,19 @@
       handleFile(event.dataTransfer && event.dataTransfer.files[0]);
     });
 
-    document.getElementById('match-btn').addEventListener('click', function () {
-      var palette = selectedPalette.length ? selectedPalette : presets[0].colors;
+    matchButton.addEventListener('click', function () {
+      if (!photoReady || !selectedPalette.length) {
+        showError('Сначала загрузите фото комнаты');
+        return;
+      }
       var params = [
         'recommended=1',
+        'photo=1',
+        'decor=1',
         'style=' + encodeURIComponent(document.getElementById('style-select').value),
         'room=' + encodeURIComponent(document.getElementById('room-select').value),
-        'palette=' + encodeURIComponent(palette.join(','))
+        'photoName=' + encodeURIComponent(photoName),
+        'palette=' + encodeURIComponent(selectedPalette.join(','))
       ].join('&');
       window.location.href = '/catalog.html?' + params;
     });

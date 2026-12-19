@@ -276,6 +276,11 @@
     }).join('');
     var score = product.matchScore != null
       ? '<span class="badge badge-green">Совпадение ' + product.matchScore + '%</span>' : '';
+    var action = options.selectable
+      ? '<label class="inline small"><input type="checkbox" data-match-select="' + escapeHtml(product.id) + '"' +
+        (options.checked ? ' checked' : '') + '> В подборке</label>'
+      : '<button class="btn btn-primary btn-sm" data-add="' + escapeHtml(product.id) + '">' +
+        (options.buttonText || 'Добавить в проект') + '</button>';
     var source = product.source === 'lemanapro'
       ? '<span class="badge badge-blue">Лемана ПРО</span>'
       : (String(product.source || '').indexOf('plugin:') === 0 ? '<span class="badge badge-accent">Плагин</span>' : '');
@@ -290,8 +295,7 @@
       (product.description ? '<p class="product-desc">' + escapeHtml(product.description) + '</p>' : '') +
       '<div class="chips">' + styles + '</div>' +
       '<div class="product-price">' + window.formatPrice(product.price) + '</div>' +
-      '<button class="btn btn-primary btn-sm" data-add="' + escapeHtml(product.id) + '">' +
-      (options.buttonText || 'Добавить в проект') + '</button>' +
+      action +
       (product.source === 'lemanapro' && product.url && product.url !== '#' && product.url !== 'https://lemanapro.ru/'
         ? '<a class="btn btn-outline btn-sm" href="' + escapeHtml(product.url) + '" target="_blank" rel="noopener">Открыть в магазине</a>'
         : '<span class="small muted">Пример подбора · не для покупки</span>') +

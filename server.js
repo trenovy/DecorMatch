@@ -622,6 +622,40 @@ function withProducts(req, res, callback) {
   });
 }
 
+var ROOM_WORDS = { living: 'гостиная', bedroom: 'спальня', kitchen: 'кухня', office: 'кабинет', bathroom: 'ванная' };
+
+/* Помещение берём из явных метаданных товара. Для старых карточек без rooms
+ * используем теги и название — так фильтр не зависит от случайных совпадений. */
+function productRooms(product) {
+  if (Array.isArray(product.rooms) && product.rooms.length) return product.rooms;
+  var haystack = ((product.tags || []).join(' ') + ' ' + product.name + ' ' + (product.categoryName || '')).toLowerCase();
+  if (product.category === 'materials') return ['living', 'bedroom', 'kitchen', 'office', 'bathroom'];
+  var rooms = Object.keys(ROOM_WORDS).filter(function (room) {
+    return haystack.indexOf(ROOM_WORDS[room]) >= 0;
+  });
+  if (rooms.length) return rooms;
+  var hints = {
+    living: ['диван', 'кресло', 'пуф', 'консоль', 'ковер', 'ковёр', 'картин', 'часы', 'торшер', 'люстр', 'ваз', 'свеч'],
+    bedroom: ['кровать', 'комод', 'тумб', 'шкаф', 'подушк', 'плед', 'покрывал', 'зеркал', 'настольная лампа'],
+    kitchen: ['кухн', 'стул', 'подвесн', 'кувшин', 'поднос', 'миск', 'корзин', 'табурет'],
+    office: ['компьютерн', 'кабинет', 'письменн', 'стол', 'полк', 'настольная лампа'],
+    bathroom: ['ванн', 'душ', 'дозатор', 'полотенц', 'раковин', 'смесител']
+  };
+  return Object.keys(hints).filter(function (room) {
+    return hints[room].some(function (word) { return haystack.indexOf(word) >= 0; });
+  });
+}
+
+/* Декор-украшения: вазы, светильники, часы, картины, зеркала, свечи.
+ * Текстиль, ковры, посуда и мебель сюда не попадают. */
+function isDecorAccent(product) {
+  if (product.decorType) return product.decorType === 'accent';
+  if (product.category !== 'decor') return false;
+  var text = (product.name + ' ' + (product.tags || []).join(' ')).toLowerCase();
+  return /ваз|ламп|светильник|люстр|торшер|часы|картин|рамк|зеркал|свеч|фигур|цвет|декор/.test(text) &&
+    !/ковер|ковёр|подушк|плед|покрывал|штор|полк|поднос|миск|кувшин|корзин|дозатор/.test(text);
+}
+
 function filterProducts(products, query) {
   var category = query.category || '';
   var style = query.style || '';
@@ -630,14 +664,13 @@ function filterProducts(products, query) {
   return products.filter(function (p) {
     if (category && category !== 'all' && p.category !== category) return false;
     if (style && style !== 'all' && (p.styles || []).indexOf(style) < 0) return false;
-    if (q && String(p.name).toLowerCase().indexOf(q) < 0 &&
-        String(p.categoryName || '').toLowerCase().indexOf(q) < 0 &&
-        String(p.material || '').toLowerCase().indexOf(q) < 0) return false;
-    if (room && room !== 'all') {
-      var haystack = ((p.tags || []).join(' ') + ' ' + p.name + ' ' + (p.categoryName || '')).toLowerCase();
-      var roomWords = { living: 'гостиная', bedroom: 'спальня', kitchen: 'кухня', office: 'кабинет', bathroom: 'ванная' };
-      if (roomWords[room] && haystack.indexOf(roomWords[room]) < 0) return false;
+    if (query.decorOnly && !isDecorAccent(p)) return false;
+    if (q) {
+      var haystack = [p.name, p.categoryName, p.material, p.colorName, p.description,
+        (p.tags || []).join(' ')].join(' ').toLowerCase();
+      if (haystack.indexOf(q) < 0) return false;
     }
+    if (room && room !== 'all' && productRooms(p).indexOf(room) < 0) return false;
     return p.available !== false;
   });
 }
@@ -677,18 +710,17 @@ function recommend(products, options) {
   var style = options.style || '';
   var room = options.room || '';
   var category = options.category || 'all';
-  var candidates = filterProducts(products, { category: category, style: 'all' });
+  var candidates = filterProducts(products, {
+    category: category, style: 'all', room: room,
+    decorOnly: !!options.decorOnly
+  });
 
   var scored = candidates.map(function (p) {
     var score = 0;
     if (style && (p.styles || []).indexOf(style) >= 0) score += 55;
     else if (style) score += 4;
     score += paletteScore(p, palette) * 0.45;
-    if (room && room !== 'all') {
-      var haystack = ((p.tags || []).join(' ') + ' ' + p.name).toLowerCase();
-      var roomWords = { living: 'гостиная', bedroom: 'спальня', kitchen: 'кухня', office: 'кабинет', bathroom: 'ванная' };
-      if (roomWords[room] && haystack.indexOf(roomWords[room]) >= 0) score += 18;
-    }
+    if (room && room !== 'all' && productRooms(p).indexOf(room) >= 0) score += 18;
     if (options.onlyNew) {
       var chosen = (options.chosenIds || []);
       if (chosen.indexOf(p.id) >= 0) score -= 200;
@@ -1118,11 +1150,16 @@ function handlePlugins(req, res, pathname, body) {
 function handleRecommendations(req, res, pathname, body, query) {
   if (pathname !== '/api/recommendations') return null;
   if (req.method === 'POST') {
+    var palette = Array.isArray(body.palette) ? body.palette : [];
+    if (body.photo && !palette.length) {
+      return sendJson(res, 400, { ok: false, error: 'Сначала загрузите фото комнаты' });
+    }
     var options = {
-      palette: Array.isArray(body.palette) ? body.palette : [],
+      palette: palette,
       style: body.style || '',
       room: body.room || '',
-      category: body.category || 'all',
+      category: body.category || (body.decorOnly ? 'decor' : 'all'),
+      decorOnly: !!body.decorOnly,
       onlyNew: !!body.onlyNew,
       chosenIds: Array.isArray(body.chosenIds) ? body.chosenIds : []
     };

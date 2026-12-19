@@ -78,6 +78,41 @@
         <button class="btn btn-outline btn-sm" id="recommend-btn">✨ Показать рекомендации</button>
       </div>
 
+      <div class="card panel-lg match-save-bar hidden" id="match-save-bar">
+        <div class="inline" style="justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <strong>Сохранить подборку</strong>
+            <div class="small muted" id="match-save-hint">Выберите декор и сохраните проект — товары попадут в корзину.</div>
+          </div>
+          <span class="badge badge-accent" id="match-selected-count">Выбрано: 0</span>
+        </div>
+        <div class="field-row mt-16">
+          <div class="field">
+            <label for="match-project-name">Название проекта</label>
+            <input type="text" id="match-project-name" value="Декор по фотографии" maxlength="80">
+          </div>
+          <div class="field">
+            <label for="match-save-room">Помещение</label>
+            <select id="match-save-room">
+              <option value="living">Гостиная</option><option value="bedroom">Спальня</option>
+              <option value="kitchen">Кухня</option><option value="office">Кабинет</option>
+              <option value="bathroom">Ванная</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="match-save-style">Стиль</label>
+            <select id="match-save-style">
+              <option value="scandinavian">Скандинавский</option><option value="loft">Лофт</option>
+              <option value="minimalism">Минимализм</option>
+            </select>
+          </div>
+        </div>
+        <div class="inline mt-24" style="justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <button class="btn btn-primary" id="match-save-btn">Сохранить и перейти в корзину →</button>
+          <div class="error-text" id="match-save-error"></div>
+        </div>
+      </div>
+
       <div class="product-grid mt-16" id="products"></div>
       <div class="empty hidden mt-16" id="empty">
         <h3>Товары не найдены</h3>
