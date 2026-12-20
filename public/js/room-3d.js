@@ -28,6 +28,9 @@
   function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
   function add(a, b) { return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }; }
   function scale(a, k) { return { x: a.x * k, y: a.y * k, z: a.z * k }; }
+  function lerp(a, b, t) {
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+  }
   function dot(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
   function cross(a, b) {
     return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
@@ -50,16 +53,6 @@
     return 'rgba(' + Math.round(clamp(rgb[0] * k, 0, 255)) + ',' +
       Math.round(clamp(rgb[1] * k, 0, 255)) + ',' +
       Math.round(clamp(rgb[2] * k, 0, 255)) + ',' + (alpha == null ? 1 : alpha) + ')';
-  }
-
-  function loadImage(src) {
-    return new Promise(function (resolve) {
-      if (!src) return resolve(null);
-      var image = new Image();
-      image.onload = function () { resolve(image); };
-      image.onerror = function () { resolve(null); };
-      image.src = src;
-    });
   }
 
   function mount(container, options) {
@@ -86,13 +79,8 @@
     var accent2 = palette[2];
     var floorColor = palette[3];
 
-    var images = Object.create(null);
-    products.forEach(function (product) {
-      if (product && product.id && product.image) {
-        images[product.id] = null;
-        loadImage(product.image).then(function (image) { images[product.id] = image; });
-      }
-    });
+    /* Фото каталога здесь не используются: сцена строится только по
+     * model3d — реальным габаритам, типу геометрии и цвету товара. */
 
     var maxDim = Math.max(spec.length, spec.width, spec.height);
     var state = {
@@ -195,8 +183,7 @@
         type: 'polygon', points: screen, depth: depth, color: color,
         alpha: settings.alpha == null ? 1 : settings.alpha,
         shade: settings.shade == null ? 1 : settings.shade,
-        stroke: settings.stroke || '', image: settings.image || null,
-        imageMode: settings.imageMode || 'contain'
+        stroke: settings.stroke || ''
       });
     }
 
@@ -221,6 +208,55 @@
       if (wall === 'south') return { x: -spec.length / 2 + s, y: y, z: spec.width / 2 };
       if (wall === 'west') return { x: -spec.length / 2, y: y, z: -spec.width / 2 + s };
       return { x: spec.length / 2, y: y, z: -spec.width / 2 + s };
+    }
+
+    function inwardNormal(wall) {
+      return scale(WALL_NORMALS[wall] || WALL_NORMALS.north, -1);
+    }
+
+    function offsetIntoRoom(point, wall, depth) {
+      var inward = inwardNormal(wall);
+      return { x: point.x + inward.x * depth, y: point.y, z: point.z + inward.z * depth };
+    }
+
+    /* Настенные предметы получают толщину: они остаются видны и сбоку,
+     * а не превращаются в плоскую карточку при повороте камеры. */
+    function wallBox(slot, width, height, depth, color, opts) {
+      opts = opts || {};
+      var wall = slot.wall || 'north';
+      var length = wallLength(wall);
+      var center = clamp(Number(slot.s) || length / 2, width / 2 + 0.02, length - width / 2 - 0.02);
+      var y = clamp(slot.y || 1.5, height / 2 + 0.05, Math.max(height / 2 + 0.06, spec.height - height / 2 - 0.05));
+      var inward = inwardNormal(wall);
+      var back = Math.max(0.008, depth * 0.12);
+      var front = Math.max(back + 0.012, depth);
+      var corners = [
+        wallPoint(wall, center - width / 2, y - height / 2),
+        wallPoint(wall, center + width / 2, y - height / 2),
+        wallPoint(wall, center + width / 2, y + height / 2),
+        wallPoint(wall, center - width / 2, y + height / 2)
+      ];
+      var backPoints = corners.map(function (point) {
+        return { x: point.x + inward.x * back, y: point.y, z: point.z + inward.z * back };
+      });
+      var frontPoints = corners.map(function (point) {
+        return { x: point.x + inward.x * front, y: point.y, z: point.z + inward.z * front };
+      });
+      var faces = [
+        { points: frontPoints, shade: 1.1, color: opts.frontColor || color },
+        { points: backPoints.slice().reverse(), shade: 0.72, color: color },
+        { points: [backPoints[0], backPoints[1], frontPoints[1], frontPoints[0]], shade: 0.94, color: color },
+        { points: [backPoints[1], backPoints[2], frontPoints[2], frontPoints[1]], shade: 0.84, color: color },
+        { points: [backPoints[2], backPoints[3], frontPoints[3], frontPoints[2]], shade: 0.8, color: color },
+        { points: [backPoints[3], backPoints[0], frontPoints[0], frontPoints[3]], shade: 0.88, color: color }
+      ];
+      faces.forEach(function (face) {
+        addPolygon(face.points, face.color, {
+          shade: face.shade, alpha: opts.alpha == null ? 1 : opts.alpha,
+          stroke: opts.stroke || 'rgba(45,35,25,.18)'
+        });
+      });
+      return { front: frontPoints, back: backPoints, wall: wall, center: center, y: y, depth: front };
     }
 
     function openingForWall(wall) {
@@ -352,20 +388,20 @@
       opts = opts || {};
       var panelWidth = slot.width || slot.w || 0.9;
       var panelHeight = slot.height || slot.h || 0.7;
-      var length = wallLength(slot.wall);
-      var center = clamp(Number(slot.s) || length / 2, panelWidth / 2 + 0.02, length - panelWidth / 2 - 0.02);
-      var bottom = clamp(slot.y || 1.45, panelHeight / 2 + 0.1, spec.height - panelHeight / 2 - 0.1);
-      var points = [
-        wallPoint(slot.wall, center - panelWidth / 2, bottom - panelHeight / 2),
-        wallPoint(slot.wall, center + panelWidth / 2, bottom - panelHeight / 2),
-        wallPoint(slot.wall, center + panelWidth / 2, bottom + panelHeight / 2),
-        wallPoint(slot.wall, center - panelWidth / 2, bottom + panelHeight / 2)
-      ];
-      addPolygon(points, color, {
-        alpha: alpha == null ? 1 : alpha, shade: 1,
-        stroke: opts.stroke || '#7a5337', image: image,
-        imageMode: opts.imageMode || 'contain'
+      var depth = Math.max(0.025, Math.min(opts.depth || 0.06, 0.2));
+      var result = wallBox(slot, panelWidth, panelHeight, depth,
+        opts.frameColor || color, {
+          frontColor: color, alpha: alpha == null ? 1 : alpha,
+          stroke: opts.stroke || '#7a5337'
+        });
+      /* Рамка/паспарту вместо фотографии: рельеф читается под любым углом. */
+      var inset = rgba(color, 1, 0.72);
+      var front = result.front;
+      [[0, 1], [1, 2], [2, 3], [3, 0]].forEach(function (edge) {
+        addLine(lerp(front[edge[0]], front[edge[1]], 0.08),
+          lerp(front[edge[0]], front[edge[1]], 0.92), inset, 1, 0.7);
       });
+      return result;
     }
 
     function addGlow(position, color, radius) {
@@ -391,23 +427,6 @@
       });
     }
 
-    function addImageCard(position, image, color, size) {
-      if (!image) return;
-      size = size || 0.32;
-      var hw = size / 2;
-      var hh = size * 0.34;
-      var points = [
-        add(add(position, scale(camera.right, -hw)), scale(camera.up, -hh)),
-        add(add(position, scale(camera.right, hw)), scale(camera.up, -hh)),
-        add(add(position, scale(camera.right, hw)), scale(camera.up, hh)),
-        add(add(position, scale(camera.right, -hw)), scale(camera.up, hh))
-      ];
-      addPolygon(points, color, {
-        alpha: 0.96, shade: 1, stroke: 'rgba(255,255,255,.85)',
-        image: image, imageMode: 'cover'
-      });
-    }
-
     function boxFaces(centerSlot, w, d, h, y0, color, opts) {
       opts = opts || {};
       var hw = w / 2;
@@ -418,17 +437,19 @@
         rotatedCorner(base, hw, hd, y0), rotatedCorner(base, -hw, hd, y0)
       ];
       var top = bottom.map(function (point) { return { x: point.x, y: y0 + h, z: point.z }; });
+      var sideColor = opts.faceColor || color;
       var faces = [
-        { points: [top[0], top[1], top[2], top[3]], shade: 1.14, image: opts.topImage || null },
-        { points: [bottom[0], bottom[1], top[1], top[0]], shade: 1.0, image: opts.frontImage || null },
-        { points: [bottom[1], bottom[2], top[2], top[1]], shade: 0.9 },
-        { points: [bottom[2], bottom[3], top[3], top[2]], shade: 0.8, image: opts.backImage || null },
-        { points: [bottom[3], bottom[0], top[0], top[3]], shade: 0.94 }
+        { points: [top[0], top[1], top[2], top[3]], shade: 1.14, color: opts.topColor || sideColor },
+        { points: [bottom[0], bottom[1], top[1], top[0]], shade: 1.0, color: opts.frontColor || sideColor },
+        { points: [bottom[1], bottom[2], top[2], top[1]], shade: 0.9, color: sideColor },
+        { points: [bottom[2], bottom[3], top[3], top[2]], shade: 0.8, color: sideColor },
+        { points: [bottom[3], bottom[0], top[0], top[3]], shade: 0.94, color: sideColor },
+        { points: [bottom[0], bottom[3], bottom[2], bottom[1]], shade: 0.7, color: sideColor }
       ];
       faces.forEach(function (face) {
-        addPolygon(face.points, opts.faceColor || color, {
+        addPolygon(face.points, face.color, {
           shade: face.shade, alpha: opts.alpha == null ? 1 : opts.alpha,
-          stroke: opts.stroke || 'rgba(45,35,25,.16)', image: face.image || null
+          stroke: opts.stroke || 'rgba(45,35,25,.16)'
         });
       });
     }
@@ -446,7 +467,11 @@
       }
       addPolygon(top, opts.topColor || color, {
         shade: 1.12, alpha: opts.alpha == null ? 1 : opts.alpha,
-        stroke: opts.stroke || 'rgba(45,35,25,.12)', image: opts.topImage || null
+        stroke: opts.stroke || 'rgba(45,35,25,.12)'
+      });
+      addPolygon(bottom.slice().reverse(), color, {
+        shade: 0.72, alpha: opts.alpha == null ? 1 : opts.alpha,
+        stroke: opts.stroke || 'rgba(45,35,25,.12)'
       });
       for (var j = 0; j < segments; j++) {
         var n = (j + 1) % segments;
@@ -455,17 +480,14 @@
     }
 
     function addRug(slot, image, color) {
-      var hw = slot.w / 2;
-      var hd = slot.d / 2;
-      var y = 0.015;
-      addPolygon([
-        rotatedCorner(slot, -hw, -hd, y), rotatedCorner(slot, hw, -hd, y),
-        rotatedCorner(slot, hw, hd, y), rotatedCorner(slot, -hw, hd, y)
-      ], color, { shade: 1.05, alpha: 0.96, stroke: 'rgba(70,50,35,.25)', image: image });
-      addPolygon([
-        rotatedCorner(slot, -hw * 0.88, -hd * 0.88, y + 0.002), rotatedCorner(slot, hw * 0.88, -hd * 0.88, y + 0.002),
-        rotatedCorner(slot, hw * 0.88, hd * 0.88, y + 0.002), rotatedCorner(slot, -hw * 0.88, hd * 0.88, y + 0.002)
-      ], '#fffaf2', { shade: 1, alpha: 0.12, stroke: 'rgba(255,255,255,.2)' });
+      var thickness = Math.max(0.018, slot.h || 0.025);
+      boxFaces(slot, slot.w, slot.d, thickness, 0.006, color, {
+        topColor: rgba(color, 1, 1.08), alpha: 0.96,
+        stroke: 'rgba(70,50,35,.22)'
+      });
+      var inset = Object.assign({}, slot, { w: slot.w * 0.88, d: slot.d * 0.88 });
+      boxFaces(inset, inset.w, inset.d, 0.002, 0.006 + thickness + 0.001,
+        rgba(color, 1, 1.18), { alpha: 0.2, stroke: 'rgba(255,255,255,.2)' });
     }
 
     function addSofa(slot, image, color) {
@@ -551,15 +573,6 @@
       addCylinder(slot, 0.025, baseH, poleH, '#b9a78f', 10, {});
       addCylinder(slot, Math.max(0.12, slot.w * 0.45), baseH + poleH, shadeH, color, 14, { topColor: '#f8f1df', alpha: 0.92 });
       addGlow({ x: slot.x, y: slot.h + 0.05, z: slot.z }, '#ffe8b0', Math.max(24, canvas.width * 0.04));
-      if (image) {
-        var p = rotatedCorner(slot, 0, slot.w * 0.45, 0);
-        addPolygon([
-          { x: p.x - 0.1, y: baseH + poleH * 0.1, z: p.z - 0.1 },
-          { x: p.x + 0.1, y: baseH + poleH * 0.1, z: p.z + 0.1 },
-          { x: p.x + 0.1, y: baseH + poleH * 0.1 + 0.2, z: p.z + 0.1 },
-          { x: p.x - 0.1, y: baseH + poleH * 0.1 + 0.2, z: p.z - 0.1 }
-        ], color, { alpha: 0.0 });
-      }
     }
 
     function addVase(slot, image, color) {
@@ -578,16 +591,7 @@
           { x: top.x - 0.03, y: top.y + 0.05, z: top.z }
         ], i === 1 ? accent : accent2, { alpha: 0.82, stroke: 'rgba(60,40,30,.08)' });
       });
-      if (image) {
-        // place product image on a subtle front card near object for realism/catalog fidelity
-        var card = rotatedCorner(slot, 0, r + 0.02, 0);
-        addPolygon([
-          { x: card.x - r * 0.9, y: slot.h * 0.2, z: card.z },
-          { x: card.x + r * 0.9, y: slot.h * 0.2, z: card.z },
-          { x: card.x + r * 0.9, y: slot.h * 0.78, z: card.z },
-          { x: card.x - r * 0.9, y: slot.h * 0.78, z: card.z }
-        ], color, { alpha: 0.92, image: image, stroke: 'rgba(255,255,255,.55)' });
-      }
+      /* Габариты и цвет задаются model3d; фото карточки в 3D не выводятся. */
     }
 
     function addPlant(slot, image, color) {
@@ -603,15 +607,7 @@
         var baseR = { x: slot.x + Math.cos(ang - 0.2) * 0.03, y: potH, z: slot.z + Math.sin(ang - 0.2) * 0.03 };
         addPolygon([baseL, baseR, tip], i % 2 ? '#648a57' : '#7ea46d', { alpha: 0.92, stroke: 'rgba(30,50,20,.08)' });
       }
-      if (image) {
-        var card = rotatedCorner(slot, 0, r + 0.02, 0);
-        addPolygon([
-          { x: card.x - r, y: potH * 0.25, z: card.z },
-          { x: card.x + r, y: potH * 0.25, z: card.z },
-          { x: card.x + r, y: potH + r * 1.4, z: card.z },
-          { x: card.x - r, y: potH + r * 1.4, z: card.z }
-        ], color, { alpha: 0.9, image: image, stroke: 'rgba(255,255,255,.45)' });
-      }
+      /* Листья распределены по кругу — растение видно без фото-подложки. */
     }
 
     function labelPoint(slot, height) {
@@ -623,33 +619,63 @@
     }
 
     function addWallSample(slot, image, color) {
-      addWallPanel(slot, color, image, 0.98, {
-        stroke: 'rgba(60,45,30,.24)', imageMode: 'cover'
+      var material = String((slot.model3d && slot.model3d.material) || '');
+      var result = addWallPanel(slot, color, null, 0.98, {
+        frameColor: rgba(color, 1, 0.82), depth: 0.055,
+        stroke: 'rgba(60,45,30,.24)'
       });
+      var front = result.front;
+      var lines = /плитк|керамогранит|tile/i.test(material) ? 3 : 2;
+      for (var i = 1; i < lines; i++) {
+        var t = i / lines;
+        addLine(lerp(front[0], front[1], t), lerp(front[3], front[2], t),
+          rgba(color, 1, 0.72), 1, 0.55);
+      }
       addLabel(labelPoint(slot, (slot.y || 1.3) + (slot.height || slot.h || 1) / 2 + 0.12), slot.label || slot.product && slot.product.name);
     }
 
     function addFloorSample(slot, image, color) {
-      var hw = slot.w / 2;
-      var hd = slot.d / 2;
-      addPolygon([
-        rotatedCorner(slot, -hw, -hd, 0.012), rotatedCorner(slot, hw, -hd, 0.012),
-        rotatedCorner(slot, hw, hd, 0.012), rotatedCorner(slot, -hw, hd, 0.012)
-      ], color, { shade: 1, alpha: 0.98, stroke: 'rgba(70,50,35,.25)', image: image, imageMode: 'cover' });
+      var thickness = Math.max(0.02, slot.h || 0.02);
+      boxFaces(slot, slot.w, slot.d, thickness, 0.008, color, {
+        topColor: rgba(color, 1, 1.06), alpha: 0.98,
+        stroke: 'rgba(70,50,35,.25)'
+      });
+      var topY = 0.008 + thickness + 0.002;
+      var steps = Math.max(1, Math.round(slot.d / 0.28));
+      for (var i = 1; i < steps; i++) {
+        var z = -slot.d / 2 + (i / steps) * slot.d;
+        addLine(rotatedCorner(slot, -slot.w / 2 + 0.01, z, topY),
+          rotatedCorner(slot, slot.w / 2 - 0.01, z, topY), rgba(color, 1, 0.7), 1, 0.55);
+      }
       addLabel(labelPoint(slot, 0.18), slot.label || slot.product && slot.product.name);
     }
 
     function addWallDisc(slot, radius, color, image) {
       var wall = slot.wall || 'north';
       var center = clamp(Number(slot.s) || wallLength(wall) / 2, radius, wallLength(wall) - radius);
-      var y = clamp(slot.y || 1.7, radius, spec.height - radius - 0.05);
-      var points = [];
-      for (var i = 0; i < 14; i++) {
-        var angle = (i / 14) * Math.PI * 2;
-        points.push(wallPoint(wall, center + Math.cos(angle) * radius, y + Math.sin(angle) * radius));
+      var y = clamp(slot.y || 1.7, radius, Math.max(radius + 0.06, spec.height - radius - 0.05));
+      var depth = Math.max(0.025, Math.min(0.12, slot.d || 0.05));
+      var backPoints = [];
+      var frontPoints = [];
+      var segments = 14;
+      for (var i = 0; i < segments; i++) {
+        var angle = (i / segments) * Math.PI * 2;
+        var point = wallPoint(wall, center + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+        backPoints.push(offsetIntoRoom(point, wall, depth * 0.12));
+        frontPoints.push(offsetIntoRoom(point, wall, depth));
       }
-      addPolygon(points, color, { shade: 1, stroke: '#8a7a69', image: image, imageMode: 'cover' });
-      addPolygon(points, 'rgba(255,255,255,.2)', { alpha: 0.28, shade: 1, stroke: 'rgba(50,40,30,.18)' });
+      addPolygon(frontPoints, rgba(color, 1, 1.06), { shade: 1, stroke: '#8a7a69' });
+      addPolygon(backPoints.slice().reverse(), color, { shade: 0.7, stroke: '#8a7a69' });
+      for (var j = 0; j < segments; j++) {
+        var next = (j + 1) % segments;
+        addPolygon([backPoints[j], backPoints[next], frontPoints[next], frontPoints[j]],
+          rgba(color, 1, 0.82), { shade: 0.84, stroke: 'rgba(70,50,35,.14)' });
+      }
+      var hub = offsetIntoRoom(wallPoint(wall, center, y), wall, depth + 0.002);
+      addLine(hub, offsetIntoRoom(wallPoint(wall, center, y + radius * 0.55), wall, depth + 0.002),
+        '#4a3a2c', 2, 0.9);
+      addLine(hub, offsetIntoRoom(wallPoint(wall, center + radius * 0.38, y + radius * 0.12), wall, depth + 0.002),
+        '#4a3a2c', 2, 0.9);
       addLabel(labelPoint(slot, y + radius + 0.1), slot.label || slot.product && slot.product.name);
     }
 
@@ -731,21 +757,18 @@
       var length = wallLength(wall);
       var center = clamp(Number(slot.s) || length / 2, 0.2, length - 0.2);
       var width = slot.width || slot.w || 1.6;
-      var top = clamp((slot.y || 1.2) + (slot.height || slot.h || 1.9) / 2, 0.8, spec.height - 0.05);
-      var bottom = Math.max(0.04, top - (slot.height || slot.h || 1.9));
+      var height = slot.height || slot.h || 1.9;
+      var top = clamp((slot.y || 1.2) + height / 2, 0.8, spec.height - 0.05);
+      var bottom = Math.max(0.04, top - height);
+      var middle = (top + bottom) / 2;
+      var foldWidth = Math.max(0.04, (width - 0.08) / 4);
       [-1, 1].forEach(function (side) {
-        var from = center + (side < 0 ? -width / 2 : 0.04);
-        var to = center + (side < 0 ? -0.04 : width / 2);
-        var fold = (to - from) / 2;
-        [
-          [from, from + fold, 0.98], [from + fold, to, 1.06]
-        ].forEach(function (part, index) {
-          addPolygon([
-            wallPoint(wall, part[0], bottom), wallPoint(wall, part[1], bottom),
-            wallPoint(wall, part[1] + (index ? -0.02 : 0.02), top), wallPoint(wall, part[0], top)
-          ], color, {
-            shade: part[2], alpha: 0.96, stroke: 'rgba(50,40,30,.12)',
-            image: index === 0 ? image : null, imageMode: 'cover'
+        [0, 1].forEach(function (fold) {
+          var offset = side * (width / 2 - foldWidth * (fold + 0.5) - 0.02);
+          var item = Object.assign({}, slot, { wall: wall, s: center + offset, y: middle });
+          wallBox(item, foldWidth, top - bottom, 0.075, color, {
+            frontColor: rgba(color, 1, fold ? 1.06 : 0.94),
+            stroke: 'rgba(50,40,30,.12)'
           });
         });
       });
@@ -807,14 +830,24 @@
 
     function addFigure(slot, image, color) {
       var h = slot.h || 0.2;
-      var center = { x: slot.x, y: h * 0.55, z: slot.z };
-      addPolygon([
-        { x: center.x, y: h * 1.05, z: center.z },
-        { x: center.x + slot.w * 0.42, y: h * 0.55, z: center.z },
-        { x: center.x, y: 0, z: center.z },
-        { x: center.x - slot.w * 0.42, y: h * 0.55, z: center.z }
-      ], color, { alpha: 0.94, shade: 1, stroke: 'rgba(255,255,255,.45)' });
-      addGlow({ x: center.x, y: h * 0.7, z: center.z }, '#ffe6b4', Math.max(26, canvas.width * 0.035));
+      var r = Math.max(0.04, slot.w * 0.42);
+      var top = { x: slot.x, y: h * 1.05, z: slot.z };
+      var bottom = { x: slot.x, y: 0, z: slot.z };
+      var ring = [];
+      for (var i = 0; i < 4; i++) {
+        var angle = i * PI / 2;
+        ring.push({ x: slot.x + Math.cos(angle) * r, y: h * 0.55, z: slot.z + Math.sin(angle) * r });
+      }
+      ring.forEach(function (point, index) {
+        var next = ring[(index + 1) % ring.length];
+        addPolygon([top, point, next], color, {
+          shade: 1 + index * 0.03, alpha: 0.94, stroke: 'rgba(255,255,255,.35)'
+        });
+        addPolygon([bottom, next, point], rgba(color, 1, 0.78), {
+          shade: 0.82, alpha: 0.94, stroke: 'rgba(255,255,255,.2)'
+        });
+      });
+      addGlow({ x: slot.x, y: h * 0.7, z: slot.z }, '#ffe6b4', Math.max(26, canvas.width * 0.035));
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
@@ -870,6 +903,7 @@
         case 'bed': addBed(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.6) + 0.18), slot.label || slot.product && slot.product.name); break;
         case 'table': addTable(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.75) + 0.16), slot.label || slot.product && slot.product.name); break;
         case 'desk': addDesk(slot, image, color); break;
+        case 'armchair': addSofa(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
         case 'chair': addChair(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
         case 'stool': addChair(slot, image, color); break;
         case 'pouf': addPouf(slot, image, color); break;
