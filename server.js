@@ -16,6 +16,7 @@ var vm = require('vm');
 
 var ROOT = __dirname;
 var PUBLIC_DIR = path.join(ROOT, 'public');
+var Product3D = require(path.join(PUBLIC_DIR, 'js', 'product-3d.js'));
 var DATA_DIR = path.join(ROOT, 'data');
 var DB_FILE = path.join(DATA_DIR, 'db.json');
 var CACHE_FILE = path.join(DATA_DIR, 'lemanapro-cache.json');
@@ -329,7 +330,7 @@ function loadDemoProducts() {
     vm.runInNewContext(code, sandbox, { filename: 'demo-catalog.js' });
     return (sandbox.window.DEMO_CATALOG || []).map(function (product) {
       product.source = 'demo';
-      return product;
+      return Product3D.decorateOne(product);
     });
   } catch (e) {
     console.error('Не удалось загрузить демо-каталог:', e.message);
@@ -612,6 +613,8 @@ function allProducts(base) {
     if (seen[p.id]) return false;
     seen[p.id] = true;
     return true;
+  }).map(function (product) {
+    return Product3D.decorateOne(product);
   });
 }
 
@@ -1030,6 +1033,28 @@ function handleCatalog(req, res, pathname, body, query) {
     return sendJson(res, 201, { ok: true, product: product });
   }
 
+  if (pathname === '/api/catalog/models' && req.method === 'GET') {
+    return withProducts(req, res, function (catalog, products) {
+      var filtered = filterProducts(products, { category: query.category || '', style: 'all', room: query.room || '' });
+      return sendJson(res, 200, {
+        ok: true,
+        source: catalog.source,
+        total: filtered.length,
+        models: filtered.map(function (product) {
+          return {
+            id: product.id,
+            name: product.name,
+            category: product.category,
+            image: product.image,
+            price: product.price,
+            url: product.url,
+            model3d: product.model3d
+          };
+        })
+      });
+    });
+  }
+
   var match = pathname.match(/^\/api\/catalog\/([^/]+)$/);
   if (match) {
     var id = decodeURIComponent(match[1]);
@@ -1127,6 +1152,7 @@ function handlePlugins(req, res, pathname, body) {
         { method: 'PUT', path: '/api/plugins/:id', description: 'Включить/выключить плагин' },
         { method: 'DELETE', path: '/api/plugins/:id', description: 'Удалить плагин' },
         { method: 'GET', path: '/api/catalog', description: 'Каталог (включая товары плагинов)' },
+        { method: 'GET', path: '/api/catalog/models', description: '3D-описания всех карточек каталога' },
         { method: 'POST', path: '/api/recommendations', description: 'Рекомендации по стилю и палитре' }
       ],
       manifestExample: {
@@ -1432,12 +1458,13 @@ function buildSceneLayout(spec, roomType, palette) {
     slots.push(slot);
   }
 
-  function onWall(kind, label, keywords, walls, width, depth, height, along) {
+  function onWall(kind, label, keywords, walls, width, depth, height, along, y) {
     var position = chooseWall(walls, along, width);
     var point = wallPosition(position.wall, position.s, depth);
     add({
       kind: kind, label: label, keywords: keywords, wall: position.wall, s: position.s,
-      x: point.x, z: point.z, rot: point.rot, w: width, d: depth, h: height
+      x: point.x, z: point.z, rot: point.rot, w: width, d: depth, h: height,
+      y: y || 0
     });
   }
 
@@ -1456,12 +1483,25 @@ function buildSceneLayout(spec, roomType, palette) {
     });
   }
 
+  function ceiling(kind, label, keywords, xFrac, zFrac, width, depth, height) {
+    add({
+      kind: kind, label: label, keywords: keywords,
+      x: xFrac * L, z: zFrac * W, rot: 0, w: width, d: depth, h: height,
+      y: spec.height - 0.3, mount: 'ceiling'
+    });
+  }
+
   var sofaW = Math.min(2.2, Math.max(1.2, L * 0.5));
   var bedW = Math.min(1.7, Math.max(1.2, L * 0.45));
   var tableW = Math.min(1.2, Math.max(0.7, L * 0.3));
   var decorW = Math.min(0.85, Math.max(0.45, L * 0.2));
   var rugW = Math.min(2.6, Math.max(1.2, L * 0.65));
   var rugD = Math.min(1.8, Math.max(0.9, W * 0.5));
+
+  center('surface-floor', 'Отделка пола', ['ламинат', 'плитк', 'керамогранит', 'напольн', 'пол'],
+    0.3, -0.3, Math.min(1.6, L * 0.35), Math.min(1.2, W * 0.32), 0.02);
+  panel('surface-wall', 'Отделка стен', ['обо', 'краск', 'стен', 'флизелин'],
+    ['north', 'west', 'east', 'south'], Math.min(1.2, L * 0.3), 1.8, 1.35);
 
   if (roomType === 'bedroom') {
     onWall('bed', 'Кровать', ['кровать', 'bed'], ['north', 'west', 'east', 'south'], bedW, 2, 0.55, 0);
@@ -1472,6 +1512,12 @@ function buildSceneLayout(spec, roomType, palette) {
     center('lamp', 'Настольная лампа', ['лампа', 'светильник'], -0.32, -0.2, 0.32, 0.32, 0.45);
     panel('artwork', 'Картина', ['картин', 'постер', 'рамк'], ['north', 'south', 'west', 'east'], 1.0, 0.7, 1.65);
     center('vase', 'Ваза', ['ваза', 'цвет'], 0.3, -0.2, 0.3, 0.3, 0.35);
+    onWall('dresser', 'Комод', ['комод'], ['west', 'east', 'south'], 0.9, 0.45, 0.9, 0.7);
+    center('pillow', 'Подушка', ['подушк'], -0.16, 0.12, 0.5, 0.5, 0.16);
+    center('throw', 'Плед', ['плед', 'покрывал'], 0.05, 0.32, 1.2, 0.7, 0.08);
+    panel('curtain', 'Штора', ['штор'], ['north', 'west', 'east', 'south'], 1.6, 1.9, 1.35);
+    onWall('shelf', 'Полка', ['полк'], ['west', 'east', 'south', 'north'], 0.8, 0.25, 0.06, 0.5, 1.7);
+    ceiling('lamp-ceiling', 'Потолочный светильник', ['светильник', 'лампа'], 0, 0, 0.5, 0.5, 0.15);
   } else if (roomType === 'kitchen') {
     center('table', 'Обеденный стол', ['стол', 'обеден'], 0, 0.05, Math.min(1.6, L * 0.42), 0.9, 0.76);
     center('chair', 'Стул', ['стул', 'chair'], 0.25, 0.3, 0.46, 0.46, 0.9);
@@ -1481,6 +1527,11 @@ function buildSceneLayout(spec, roomType, palette) {
     center('vase', 'Ваза на столе', ['ваза', 'цвет'], -0.12, 0.05, 0.3, 0.3, 0.35);
     panel('artwork', 'Картина', ['картин', 'постер'], ['west', 'east', 'south', 'north'], 0.9, 0.65, 1.6);
     center('plant', 'Растение', ['растен', 'цвет'], -0.33, 0.28, 0.42, 0.42, 0.75);
+    center('chair', 'Второй стул', ['стул'], -0.25, 0.3, 0.46, 0.46, 0.9);
+    center('jug', 'Кувшин', ['кувшин'], -0.15, -0.12, 0.16, 0.16, 0.25);
+    center('bowl', 'Миска', ['миск'], 0.15, -0.12, 0.25, 0.25, 0.12);
+    center('tray', 'Поднос', ['поднос'], 0, -0.25, 0.24, 0.24, 0.04);
+    ceiling('lamp-pendant', 'Подвесной светильник', ['подвесн', 'светильник'], 0, 0, 0.5, 0.5, 0.5);
   } else if (roomType === 'office') {
     onWall('table', 'Письменный стол', ['стол', 'письмен'], ['north', 'west', 'east', 'south'],
       Math.min(1.6, L * 0.45), 0.7, 0.76, 0);
@@ -1491,6 +1542,10 @@ function buildSceneLayout(spec, roomType, palette) {
     panel('artwork', 'Картина', ['картин', 'постер'], ['north', 'south', 'west', 'east'], 1.0, 0.7, 1.6);
     center('vase', 'Ваза', ['ваза'], 0.12, -0.05, 0.28, 0.28, 0.3);
     center('plant', 'Растение', ['растен', 'цвет'], 0.32, 0.3, 0.42, 0.42, 0.75);
+    onWall('shelf', 'Настенная полка', ['полк'], ['west', 'east', 'north', 'south'], 0.9, 0.25, 0.06, 0.4, 1.75);
+    panel('clock', 'Настенные часы', ['часы'], ['north', 'south', 'east', 'west'], 0.4, 0.4, 1.85);
+    onWall('console', 'Консоль', ['консоль'], ['east', 'west', 'north', 'south'], 0.8, 0.3, 0.8, 0.7);
+    center('tray', 'Органайзер', ['поднос', 'органайзер'], 0.2, -0.2, 0.24, 0.24, 0.04);
   } else if (roomType === 'bathroom') {
     onWall('table', 'Тумба с раковиной', ['тумб', 'раковин', 'стол'], ['north', 'east', 'west', 'south'],
       Math.min(1.1, L * 0.4), 0.5, 0.85, 0);
@@ -1499,6 +1554,10 @@ function buildSceneLayout(spec, roomType, palette) {
     center('lamp', 'Светильник', ['светильник', 'лампа'], 0, -0.1, 0.34, 0.34, 1.8);
     center('vase', 'Декор', ['ваза', 'декор', 'цвет'], 0.1, -0.1, 0.28, 0.28, 0.3);
     center('plant', 'Растение', ['растен', 'цвет'], -0.3, 0.25, 0.36, 0.36, 0.6);
+    center('dispenser', 'Дозатор', ['дозатор', 'мыло'], 0.25, -0.15, 0.1, 0.1, 0.2);
+    center('basket', 'Корзина', ['корзин'], -0.32, -0.28, 0.28, 0.28, 0.25);
+    panel('curtain', 'Штора', ['штор'], ['east', 'west', 'north', 'south'], 1.6, 1.9, 1.35);
+    onWall('shelf', 'Полка', ['полк'], ['west', 'east', 'south', 'north'], 0.7, 0.25, 0.06, 0.65, 1.75);
   } else {
     center('rug', 'Ковёр', ['ковер', 'ковёр'], 0, 0.06, rugW, rugD, 0.025);
     onWall('sofa', 'Диван', ['диван', 'sofa'], ['south', 'west', 'east', 'north'], sofaW, 0.95, 0.82, 0);
@@ -1509,6 +1568,13 @@ function buildSceneLayout(spec, roomType, palette) {
     center('vase', 'Ваза на столе', ['ваза', 'цвет'], -0.1, 0.02, decorW, decorW, 0.35);
     panel('artwork', 'Картина', ['картин', 'постер', 'рамк'], ['north', 'west', 'east', 'south'], 1.1, 0.75, 1.65);
     center('plant', 'Растение', ['растен', 'цвет'], -0.34, 0.26, 0.45, 0.45, 0.8);
+    panel('clock', 'Настенные часы', ['часы'], ['north', 'south', 'east', 'west'], 0.4, 0.4, 1.85);
+    center('pouf', 'Пуф', ['пуф'], 0.26, -0.28, 0.4, 0.4, 0.46);
+    center('pillow', 'Декоративная подушка', ['подушк'], -0.12, 0.2, 0.5, 0.5, 0.16);
+    center('candle', 'Свечи', ['свеч'], 0.14, -0.16, 0.12, 0.12, 0.25);
+    center('bowl', 'Ваза или миска', ['миск', 'поднос', 'корзин'], 0.18, 0.16, 0.25, 0.25, 0.12);
+    onWall('shelf', 'Настенная полка', ['полк'], ['north', 'east', 'west', 'south'], 0.8, 0.25, 0.06, 0.7, 1.75);
+    ceiling('lamp-chandelier', 'Люстра', ['люстр', 'подвесн'], 0, 0, 0.7, 0.7, 0.5);
   }
   return slots;
 }
@@ -1585,6 +1651,70 @@ function buildSceneArtDirection(body) {
     generationMode: happyEnabled() ? 'happyoyster-text-to-world' : 'local-blueprint-3d',
     providerAvailable: happyEnabled() || !!process.env.SCENE_PROVIDER_URL
   };
+}
+
+/* Арт-дирекшн получает конкретные товары Лемана ПРО вместе с их 3D-описаниями.
+ * Эти же описания уходят в prompt нейросети и в локальный 3D-просмотр. */
+function attachSceneModels(art, callback) {
+  getActiveCatalog(function (error, catalog) {
+    if (error || !catalog) return callback(null, art);
+    var products = allProducts(catalog.products);
+    var scored = recommend(products, {
+      palette: art.palette || [],
+      style: art.catalogStyle || '',
+      room: art.roomType || '',
+      category: 'all',
+      decorOnly: false,
+      onlyNew: false,
+      chosenIds: []
+    }).slice(0, 48);
+    var used = Object.create(null);
+    var assigned = [];
+
+    (art.layout || []).forEach(function (slot) {
+      var allowed = Product3D.compatibleKinds(slot.kind);
+      var best = null;
+      var bestScore = -Infinity;
+      scored.forEach(function (item) {
+        if (used[item.product.id]) return;
+        var model = item.product.model3d || Product3D.classify(item.product);
+        var score = item.score * 0.2;
+        if (allowed.indexOf(model.kind) >= 0) score += 35;
+        else if (model.kind && model.kind !== 'box') score -= 18;
+        if (slot.mount === 'ceiling' && model.mount === 'ceiling') score += 10;
+        if (slot.mount === 'ceiling' && model.mount !== 'ceiling') score -= 25;
+        if (slot.wall && model.mount === 'wall') score += 8;
+        if (score > bestScore) { best = item.product; bestScore = score; }
+      });
+      if (!best) return;
+
+      used[best.id] = true;
+      var model3d = best.model3d || Product3D.classify(best);
+      slot.product = {
+        id: best.id, name: best.name, image: best.image, price: best.price,
+        url: best.url, category: best.category, source: best.source,
+        description: best.description, model3d: model3d
+      };
+      Product3D.fitSlot(slot, model3d, art.roomSpec);
+      assigned.push(slot);
+    });
+
+    art.productIds = assigned.map(function (slot) { return slot.product.id; });
+    art.models = assigned.map(function (slot) { return slot.model3d; });
+    if (assigned.length) {
+      var objects = assigned.slice(0, 14).map(function (slot) {
+        var model = slot.model3d || {};
+        var width = Number(model.w || slot.w || slot.width || 0.5).toFixed(2);
+        var depth = Number(model.kind === 'surface-wall' || model.kind === 'artwork' ||
+          model.kind === 'mirror' ? model.h || slot.height || 0.7 : model.d || slot.d || 0.5).toFixed(2);
+        return Product3D.label(model.kind) + ' ' + width + 'x' + depth + 'm «' +
+          String(slot.product.name).slice(0, 48) + '»';
+      });
+      art.positivePrompt += ' Use these exact real Лемана ПРО catalog 3D objects with real dimensions: ' +
+        objects.join('; ') + '.';
+    }
+    return callback(null, art);
+  });
 }
 
 function sceneJobLog(job, stage, message, level) {
@@ -1679,6 +1809,16 @@ function happyData(response) {
 
 function buildHappyPrompt(artDirection) {
   var prompt = String(artDirection && artDirection.positivePrompt || '').trim();
+  var layout = (artDirection && artDirection.layout) || [];
+  if (layout.length) {
+    var items = layout.slice(0, 14).map(function (slot) {
+      var model = slot.model3d || {};
+      var width = Number(model.w || slot.w || slot.width || 0.6) || 0.6;
+      var depth = Number(model.d || slot.d || slot.height || 0.5) || 0.5;
+      return (model.label || Product3D.label(slot.kind)) + ' ' + width.toFixed(2) + 'x' + depth.toFixed(2) + 'm';
+    });
+    prompt += ' Place real catalog 3D objects with these footprints: ' + items.join('; ') + '.';
+  }
   var negative = String(artDirection && artDirection.negativePrompt || '').trim();
   if (negative) prompt += ' Avoid: ' + negative;
   return prompt.slice(0, 2000);
@@ -1813,8 +1953,13 @@ function handleScene(req, res, pathname, body) {
       description: description, roomSpec: roomSpec,
       roomType: body.roomType, palette: body.palette
     });
-    console.log('[scene] art-direction для пользователя ' + user.id + ': ' + art.styleName);
-    return sendJson(res, 200, { ok: true, artDirection: art });
+    attachSceneModels(art, function (error, enriched) {
+      var result = error ? art : enriched;
+      console.log('[scene] art-direction для пользователя ' + user.id + ': ' + result.styleName +
+        ', 3D-моделей: ' + ((result.models || []).length));
+      return sendJson(res, 200, { ok: true, artDirection: result });
+    });
+    return true;
   }
 
   if (pathname === '/api/scene/jobs' && req.method === 'POST') {
@@ -1833,30 +1978,34 @@ function handleScene(req, res, pathname, body) {
       description: jobDescription, roomSpec: jobRoom,
       roomType: body.roomType, palette: body.palette
     });
-    var job = {
-      id: uid('scene'),
-      userId: jobUser.id,
-      status: 'queued',
-      provider: 'local',
-      providerStatus: 'unavailable',
-      description: jobDescription,
-      roomSpec: jobRoom,
-      artDirection: jobArt,
-      logs: [],
-      stages: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-    sceneJobs[job.id] = job;
-    sceneJobLog(job, 'queued', 'Чертёж принят: ' + jobRoom.length.toFixed(2) + '×' +
-      jobRoom.width.toFixed(2) + '×' + jobRoom.height.toFixed(2) + ' м, арт-дирекшн сформирован');
-    startHappyJob(job, function () {
-      sendJson(res, 201, {
-        ok: true,
-        jobId: job.id,
-        artDirection: jobArt,
-        provider: job.provider,
-        providerStatus: job.providerStatus
+    attachSceneModels(jobArt, function (error, enrichedArt) {
+      var art = error ? jobArt : enrichedArt;
+      var job = {
+        id: uid('scene'),
+        userId: jobUser.id,
+        status: 'queued',
+        provider: 'local',
+        providerStatus: 'unavailable',
+        description: jobDescription,
+        roomSpec: jobRoom,
+        artDirection: art,
+        logs: [],
+        stages: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      sceneJobs[job.id] = job;
+      sceneJobLog(job, 'queued', 'Чертёж принят: ' + jobRoom.length.toFixed(2) + '×' +
+        jobRoom.width.toFixed(2) + '×' + jobRoom.height.toFixed(2) + ' м, арт-дирекшн сформирован; товаров в сцене: ' +
+        ((art.models || []).length));
+      return startHappyJob(job, function () {
+        sendJson(res, 201, {
+          ok: true,
+          jobId: job.id,
+          artDirection: art,
+          provider: job.provider,
+          providerStatus: job.providerStatus
+        });
       });
     });
     return true;

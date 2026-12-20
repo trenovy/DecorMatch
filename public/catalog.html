@@ -60,6 +60,7 @@
             <option value="">Гостевой список</option>
           </select>
         </div>
+        <button class="btn btn-outline" id="showroom-btn" type="button">3D-витрина</button>
         <button class="btn btn-primary" id="reset-btn">Сбросить</button>
       </div>
 
@@ -121,10 +122,30 @@
     </div>
   </main>
 
+  <!-- 3D-витрина товаров Лемана ПРО -->
+  <div class="modal-backdrop" id="showroom-modal">
+    <div class="modal card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3>3D-витрина каталога</h3>
+          <div class="small muted" id="showroom-caption">Все карточки с реальными габаритами</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="button" data-close-modal="showroom-modal" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="room-preview showroom-preview" id="showroom-canvas"></div>
+      <div class="inline mt-8" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <span class="small muted">Перетащите, чтобы повернуть витрину · колесо мыши — приближение</span>
+        <button class="btn btn-outline btn-sm" id="showroom-mode" type="button">Вид изнутри</button>
+      </div>
+    </div>
+  </div>
+
   <div id="site-footer"></div>
 
   <script src="/js/api.js"></script>
   <script src="/js/common.js"></script>
+  <script src="/js/product-3d.js"></script>
+  <script src="/js/room-3d.js"></script>
   <script src="/js/catalog-page.js"></script>
 </body>
 </html>

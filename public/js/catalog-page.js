@@ -22,7 +22,11 @@
     saveRoom: document.getElementById('match-save-room'),
     saveStyle: document.getElementById('match-save-style'),
     saveButton: document.getElementById('match-save-btn'),
-    saveError: document.getElementById('match-save-error')
+    saveError: document.getElementById('match-save-error'),
+    showroomModal: document.getElementById('showroom-modal'),
+    showroomCanvas: document.getElementById('showroom-canvas'),
+    showroomCaption: document.getElementById('showroom-caption'),
+    showroomMode: document.getElementById('showroom-mode')
   };
 
   var state = {
@@ -36,6 +40,7 @@
 
   var selectedIds = {};
   var lastProducts = [];
+  var showroomViewer = null;
 
   els.style.value = state.style;
   els.room.value = state.room;
@@ -74,12 +79,14 @@
   }
 
   function render(products, selectable) {
+    lastProducts = products.slice();
     els.empty.classList.add('hidden');
     els.empty.innerHTML = '';
     els.products.innerHTML = products.map(function (product) {
       return window.renderProductCard(product, {
         selectable: !!selectable,
-        checked: !!selectedIds[product.id]
+        checked: !!selectedIds[product.id],
+        show3d: true
       });
     }).join('');
     els.count.textContent = (selectable ? 'Рекомендовано декор-украшений: ' : 'Найдено товаров: ') + products.length;
@@ -88,6 +95,72 @@
   function selectedCount() {
     return Object.keys(selectedIds).filter(function (id) { return !!selectedIds[id]; }).length;
   }
+
+  /* ---------- 3D-витрина каталога ---------- */
+
+  function withModels(products) {
+    return products.map(function (product) {
+      if (!product.model3d && window.Product3D) window.Product3D.decorateOne(product);
+      return product;
+    });
+  }
+
+  function destroyShowroom() {
+    if (showroomViewer) {
+      showroomViewer.destroy();
+      showroomViewer = null;
+    }
+  }
+
+  function openShowroom(productId) {
+    var products = withModels(productId
+      ? lastProducts.filter(function (product) { return product.id === productId; })
+      : lastProducts);
+    if (!products.length) {
+      window.toast('Нет товаров для 3D-витрины');
+      return;
+    }
+    var first = products[0];
+    els.showroomCaption.textContent = productId
+      ? first.name + ' · ' + (window.Product3D ? window.Product3D.label(first.model3d.kind) : '3D-модель')
+      : products.length + ' карточек Лемана ПРО с реальными габаритами';
+    els.showroomMode.textContent = 'Вид изнутри';
+    window.openModal('showroom-modal');
+    window.requestAnimationFrame(function () {
+      if (!els.showroomModal.classList.contains('open')) return;
+      destroyShowroom();
+      if (!window.Room3D || !window.Room3D.mountShowroom) {
+        window.toast('3D-витрина временно недоступна');
+        return;
+      }
+      showroomViewer = window.Room3D.mountShowroom(els.showroomCanvas, { products: products });
+    });
+  }
+
+  document.getElementById('showroom-btn').addEventListener('click', function () { openShowroom(); });
+
+  els.products.addEventListener('click', function (event) {
+    var button = event.target.closest ? event.target.closest('[data-view-3d]') : null;
+    if (!button) return;
+    event.preventDefault();
+    openShowroom(button.getAttribute('data-view-3d'));
+  });
+
+  els.showroomMode.addEventListener('click', function () {
+    if (!showroomViewer) return;
+    var next = showroomViewer.getMode() === 'orbit' ? 'inside' : 'orbit';
+    showroomViewer.setMode(next);
+    els.showroomMode.textContent = next === 'orbit' ? 'Вид изнутри' : 'Вид снаружи';
+  });
+
+  document.addEventListener('click', function (event) {
+    var target = event.target.closest ? event.target.closest('[data-close-modal]') : null;
+    if (target && target.getAttribute('data-close-modal') === 'showroom-modal') destroyShowroom();
+  });
+
+  window.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && els.showroomModal.classList.contains('open')) destroyShowroom();
+  });
 
   function updateSaveState() {
     var count = selectedCount();

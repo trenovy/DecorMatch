@@ -169,33 +169,174 @@
       product.description, (product.tags || []).join(' ')].join(' ').toLowerCase();
   }
 
+  /* Все товары и генератор используют одинаковые 3D-описания из product-3d.js. */
+  function modelFor(product) {
+    if (!product) return {};
+    if (!product.model3d && window.Product3D) return window.Product3D.classify(product);
+    return product.model3d || {};
+  }
+
+  function compatibleKinds(kind) {
+    return window.Product3D ? window.Product3D.compatibleKinds(kind) : [kind];
+  }
+
+  function fitSlotToProduct(slot, product) {
+    var model = slot.model3d || modelFor(product);
+    if (window.Product3D) return window.Product3D.fitSlot(slot, model, roomSpec);
+    slot.model3d = Object.assign({}, model);
+    return slot;
+  }
+
+  function placeSlotsSafely(slots, spec) {
+    var L = spec.length;
+    var W = spec.width;
+    var placed = [];
+    function wallLength(wall) { return wall === 'north' || wall === 'south' ? L : W; }
+    function intervals(wall) {
+      var list = [];
+      if (spec.door && spec.door.wall === wall) list.push({ start: spec.door.offset - 0.15, end: spec.door.offset + spec.door.width + 0.15 });
+      if (spec.window && spec.window.enabled && spec.window.wall === wall) list.push({ start: spec.window.offset - 0.08, end: spec.window.offset + spec.window.width + 0.08 });
+      return list;
+    }
+    function blockedByOpening(wall, start, width) {
+      return intervals(wall).some(function (o) { return start < o.end && o.start < start + width; });
+    }
+    function overlaps(a, b) {
+      var pad = 0.1;
+      return Math.abs(a.x - b.x) < (a.w / 2 + b.w / 2 + pad) && Math.abs(a.z - b.z) < (a.d / 2 + b.d / 2 + pad);
+    }
+    function inside(slot) {
+      slot.x = Math.min(L / 2 - slot.w / 2 - 0.05, Math.max(-L / 2 + slot.w / 2 + 0.05, slot.x));
+      slot.z = Math.min(W / 2 - slot.d / 2 - 0.05, Math.max(-W / 2 + slot.d / 2 + 0.05, slot.z));
+    }
+    function snapToWall(slot) {
+      if (!slot.wall) return;
+      var len = wallLength(slot.wall);
+      var along = Math.min(slot.w, len - 0.1);
+      if (slot.w > len - 0.1) slot.w = len - 0.1;
+      var s = Number(slot.s);
+      if (!isFinite(s)) s = len / 2 - along / 2;
+      s = Math.min(len - along - 0.05, Math.max(0.05, s));
+      if (blockedByOpening(slot.wall, s, along)) {
+        for (var i = 0.05; i <= len - along - 0.05; i += 0.1) {
+          if (!blockedByOpening(slot.wall, i, along)) { s = i; break; }
+        }
+      }
+      slot.s = s;
+      if (slot.wall === 'north') { slot.x = -L / 2 + s + along / 2; slot.z = -W / 2 + slot.d / 2; slot.rot = 0; }
+      if (slot.wall === 'south') { slot.x = -L / 2 + s + along / 2; slot.z = W / 2 - slot.d / 2; slot.rot = Math.PI; }
+      if (slot.wall === 'west') { slot.x = -L / 2 + slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = Math.PI / 2; }
+      if (slot.wall === 'east') { slot.x = L / 2 - slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = -Math.PI / 2; }
+      inside(slot);
+    }
+    function doorwayClear(slot) {
+      if (!spec.door) return;
+      var d = spec.door;
+      var clear = 0.8;
+      var cx = -wallLength(d.wall) / 2 + d.offset + d.width / 2;
+      if (d.wall === 'south' && Math.abs(slot.x - cx) < d.width / 2 + slot.w / 2 + 0.1) slot.z = Math.min(slot.z, W / 2 - clear - slot.d / 2);
+      if (d.wall === 'north' && Math.abs(slot.x - cx) < d.width / 2 + slot.w / 2 + 0.1) slot.z = Math.max(slot.z, -W / 2 + clear + slot.d / 2);
+      if (d.wall === 'west' && Math.abs(slot.z - cx) < d.width / 2 + slot.d / 2 + 0.1) slot.x = Math.max(slot.x, -L / 2 + clear + slot.w / 2);
+      if (d.wall === 'east' && Math.abs(slot.z - cx) < d.width / 2 + slot.d / 2 + 0.1) slot.x = Math.min(slot.x, L / 2 - clear - slot.w / 2);
+    }
+
+    slots.forEach(function (slot) {
+      if (slot.mount === 'ceiling') {
+        placed.push(slot);
+        return;
+      }
+      if (slot.wall && slot.x == null) {
+        if (slot.wall) {
+          var len = wallLength(slot.wall);
+          var width = Math.min(slot.width || 0.9, len - 0.2);
+          slot.width = width;
+          var s = Number(slot.s);
+          if (!isFinite(s)) s = len / 2 - width / 2;
+          s = Math.min(len - width - 0.05, Math.max(0.05, s));
+          if (blockedByOpening(slot.wall, s, width)) {
+            for (var i = 0.05; i <= len - width - 0.05; i += 0.1) {
+              if (!blockedByOpening(slot.wall, i, width)) { s = i; break; }
+            }
+          }
+          slot.s = s;
+          if (spec.window && spec.window.enabled && spec.window.wall === slot.wall) {
+            var winTop = spec.window.sill + spec.window.height;
+            if ((slot.y - (slot.height || 0.7) / 2) < winTop + 0.08) slot.y = winTop + (slot.height || 0.7) / 2 + 0.1;
+          }
+          slot.y = Math.min(spec.height - (slot.height || 0.7) / 2 - 0.08, Math.max((slot.height || 0.7) / 2 + 0.2, slot.y || 1.55));
+        }
+        return;
+      }
+
+      if (slot.wall) snapToWall(slot);
+      inside(slot);
+      doorwayClear(slot);
+      inside(slot);
+
+      for (var attempt = 0; attempt < 22; attempt++) {
+        var hit = placed.find(function (p) { return overlaps(slot, p); });
+        if (!hit) break;
+        var dx = slot.x - hit.x;
+        var dz = slot.z - hit.z;
+        if (Math.abs(dx) < 0.01 && Math.abs(dz) < 0.01) { dx = (attempt % 2 ? 1 : -1); dz = (attempt % 3 ? 1 : -1); }
+        if (slot.wall) {
+          // move along the wall
+          if (slot.wall === 'north' || slot.wall === 'south') slot.x += dx > 0 ? 0.2 : -0.2;
+          else slot.z += dz > 0 ? 0.2 : -0.2;
+          snapToWall(slot);
+        } else {
+          if (Math.abs(dx) > Math.abs(dz)) slot.x += dx > 0 ? 0.22 : -0.22;
+          else slot.z += dz > 0 ? 0.22 : -0.22;
+        }
+        inside(slot);
+        doorwayClear(slot);
+        inside(slot);
+      }
+      placed.push(slot);
+    });
+    return slots;
+  }
+
   function assignProducts(sceneSlots, products) {
     var used = Object.create(null);
     sceneSlots.forEach(function (slot) {
+      if (slot.product && slot.model3d) {
+        var assigned = products.filter(function (p) { return p.id === slot.product.id; })[0];
+        if (assigned) slot.product = assigned;
+        used[slot.product.id] = true;
+        fitSlotToProduct(slot, slot.product);
+        return;
+      }
       var best = null;
-      var bestScore = -1;
-      var text = '';
+      var bestScore = -Infinity;
+      var allowed = compatibleKinds(slot.kind);
       products.forEach(function (product) {
         if (used[product.id]) return;
         var haystack = productText(product);
+        var model = modelFor(product);
         var score = 0;
         (slot.keywords || []).forEach(function (word) {
           if (haystack.indexOf(word) >= 0) score += 20;
         });
+        if (allowed.indexOf(model.kind) >= 0) score += 35;
+        else if (model.kind && model.kind !== 'box') score -= 18;
+        if (slot.mount === 'ceiling' && model.mount === 'ceiling') score += 10;
+        if (slot.mount === 'ceiling' && model.mount !== 'ceiling') score -= 25;
+        if (slot.wall && model.mount === 'wall') score += 8;
         var furniture = ['sofa', 'bed', 'table', 'chair', 'wardrobe'].indexOf(slot.kind) >= 0;
         var decor = ['lamp', 'vase', 'artwork', 'mirror', 'plant', 'rug'].indexOf(slot.kind) >= 0;
         if (furniture && product.category === 'furniture') score += 6;
         if (decor && product.category === 'decor') score += 6;
-        if (score === 0) score = 1;
-        if (score > bestScore) { best = product; bestScore = score; text = haystack; }
+        if (score > bestScore) { best = product; bestScore = score; }
       });
       if (best) {
         used[best.id] = true;
         slot.product = best;
+        slot.model3d = null;
+        fitSlotToProduct(slot, best);
       }
-      return text;
     });
-    return sceneSlots;
+    return placeSlotsSafely(sceneSlots, roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0, width: 0.9 }, window: { enabled: false } });
   }
 
   function loadProducts(art) {
@@ -209,7 +350,18 @@
       onlyNew: false,
       chosenIds: []
     }).then(function (data) {
-      return data.products || [];
+      var products = (data.products || []).slice();
+      var seen = Object.create(null);
+      products.forEach(function (product) { seen[product.id] = true; });
+      /* Товары, уже подобранные сервером для слотов, должны попасть в сцену
+       * именно теми же моделями, которые ушли в prompt нейросети. */
+      ((art && art.layout) || []).forEach(function (slot) {
+        if (slot.product && !seen[slot.product.id]) {
+          seen[slot.product.id] = true;
+          products.push(slot.product);
+        }
+      });
+      return products;
     }).catch(function () { return []; });
   }
 
@@ -662,6 +814,18 @@
         roomSpec: roomSpec,
         artDirection: lastResult.artDirection,
         productIds: (lastResult.products || []).map(function (product) { return product.id; }),
+        models: slots.filter(function (slot) { return !!slot.model3d; }).map(function (slot) {
+          return slot.model3d;
+        }),
+        slots: slots.map(function (slot) {
+          return {
+            kind: slot.kind, label: slot.label, productId: slot.product && slot.product.id,
+            model3d: slot.model3d, w: slot.w, d: slot.d, h: slot.h,
+            width: slot.width, height: slot.height, y: slot.y,
+            x: slot.x, z: slot.z, rot: slot.rot, wall: slot.wall, s: slot.s,
+            mount: slot.mount
+          };
+        }),
         validation: lastResult.validation
       } : null
     }).then(function (data) {
