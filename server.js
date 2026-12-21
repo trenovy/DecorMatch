@@ -1335,6 +1335,35 @@ function sceneNumber(value, fallback, min, max) {
   return Math.min(max, Math.max(min, parsed));
 }
 
+/* Один сид на генерацию: раскладка меняется между запросами, но остаётся
+ * воспроизводимой внутри задачи (seed сохраняется в арт-дирекшне). */
+function makeSceneRandom(seed) {
+  var text = String(seed == null ? '' : seed);
+  var hash = 2166136261;
+  for (var i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return function () {
+    hash = (hash + 0x6d2b79f5) >>> 0;
+    var t = hash;
+    t = Math.imul(t ^ (t >>> 15), t | 1) >>> 0;
+    t ^= (t + Math.imul(t ^ (t >>> 7), t | 61)) >>> 0;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleScene(list, rand) {
+  var out = list.slice();
+  for (var i = out.length - 1; i > 0; i--) {
+    var j = Math.floor(rand() * (i + 1));
+    var tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
 function sceneWallLength(spec, wall) {
   return wall === 'north' || wall === 'south' ? spec.length : spec.width;
 }
@@ -1395,10 +1424,11 @@ function validateSceneRoom(spec) {
 
 /* Расстановка предметов считается из размеров комнаты и проёмов: мебель не
  * попадает в дверь/окно, а крупные предметы масштабируются под площадь. */
-function buildSceneLayout(spec, roomType, palette) {
+function buildSceneLayout(spec, roomType, palette, rand) {
   var slots = [];
   var L = spec.length;
   var W = spec.width;
+  rand = rand || makeSceneRandom('layout');
 
   function intervals(wall) {
     var list = [];
@@ -1418,7 +1448,8 @@ function buildSceneLayout(spec, roomType, palette) {
   function freePosition(wall, desired, width) {
     var length = sceneWallLength(spec, wall);
     var maxStart = Math.max(0, length - width);
-    var preferred = sceneNumber(desired, maxStart / 2, 0, maxStart);
+    var preferred = sceneNumber(desired + (rand() - 0.5) * Math.min(0.6, length * 0.1),
+      maxStart / 2, 0, maxStart);
     if (!hasConflict(wall, preferred, width)) return { wall: wall, s: preferred };
     var candidates = [0, maxStart];
     intervals(wall).forEach(function (opening) {
@@ -1435,22 +1466,26 @@ function buildSceneLayout(spec, roomType, palette) {
   }
 
   function chooseWall(preferredWalls, along, width) {
+    var walls = shuffleScene(preferredWalls, rand);
+    var fraction = sceneNumber(along + 0.5 + (rand() - 0.5) * 0.5, 0.5, 0.1, 0.9);
     var fallback = null;
-    for (var i = 0; i < preferredWalls.length; i++) {
-      var wall = preferredWalls[i];
+    for (var i = 0; i < walls.length; i++) {
+      var wall = walls[i];
       if (width > sceneWallLength(spec, wall) - 0.1) continue;
-      var position = freePosition(wall, (along + 0.5) * sceneWallLength(spec, wall), width);
+      var position = freePosition(wall, fraction * sceneWallLength(spec, wall), width);
       if (!hasConflict(position.wall, position.s, width)) return position;
       if (!fallback) fallback = position;
     }
-    return fallback || freePosition(preferredWalls[0], 0, width);
+    return fallback || freePosition(walls[0], 0, width);
   }
 
+  /* `rot` задаёт поворот в системе RoomPlacement: локальная задняя сторона
+   * мебели смотрит в -Z. Тогда спинка дивана действительно у стены. */
   function wallPosition(wall, s, depth) {
     if (wall === 'north') return { x: -L / 2 + s, z: -W / 2 + depth, rot: 0 };
     if (wall === 'south') return { x: -L / 2 + s, z: W / 2 - depth, rot: Math.PI };
-    if (wall === 'west') return { x: -L / 2 + depth, z: -W / 2 + s, rot: Math.PI / 2 };
-    return { x: L / 2 - depth, z: -W / 2 + s, rot: -Math.PI / 2 };
+    if (wall === 'west') return { x: -L / 2 + depth, z: -W / 2 + s, rot: -Math.PI / 2 };
+    return { x: L / 2 - depth, z: -W / 2 + s, rot: Math.PI / 2 };
   }
 
   function add(slot) {
@@ -1458,7 +1493,7 @@ function buildSceneLayout(spec, roomType, palette) {
       slot.x = sceneNumber(slot.x, 0, -L / 2 + slot.w / 2 + 0.05, L / 2 - slot.w / 2 - 0.05);
       slot.z = sceneNumber(slot.z, 0, -W / 2 + slot.d / 2 + 0.05, W / 2 - slot.d / 2 - 0.05);
     }
-    slot.color = palette[(slots.length + 1) % palette.length];
+    slot.color = palette[(slots.length + 1 + Math.floor(rand() * palette.length)) % palette.length];
     slots.push(slot);
   }
 
@@ -1473,9 +1508,11 @@ function buildSceneLayout(spec, roomType, palette) {
   }
 
   function center(kind, label, keywords, xFrac, zFrac, width, depth, height) {
+    var jx = sceneNumber(xFrac + (rand() - 0.5) * 0.16, 0, -0.45, 0.45);
+    var jz = sceneNumber(zFrac + (rand() - 0.5) * 0.16, 0, -0.45, 0.45);
     add({
       kind: kind, label: label, keywords: keywords,
-      x: xFrac * L, z: zFrac * W, rot: 0, w: width, d: depth, h: height
+      x: jx * L, z: jz * W, rot: 0, w: width, d: depth, h: height
     });
   }
 
@@ -1488,10 +1525,12 @@ function buildSceneLayout(spec, roomType, palette) {
   }
 
   function ceiling(kind, label, keywords, xFrac, zFrac, width, depth, height) {
+    var jx = sceneNumber(xFrac + (rand() - 0.5) * 0.3, 0, -0.4, 0.4);
+    var jz = sceneNumber(zFrac + (rand() - 0.5) * 0.3, 0, -0.4, 0.4);
     add({
       kind: kind, label: label, keywords: keywords,
-      x: xFrac * L, z: zFrac * W, rot: 0, w: width, d: depth, h: height,
-      y: spec.height - 0.3, mount: 'ceiling'
+      x: jx * L, z: jz * W, rot: 0, w: width, d: depth, h: height,
+      y: spec.height - height / 2 - 0.05, mount: 'ceiling'
     });
   }
 
@@ -1591,7 +1630,9 @@ function buildSceneArtDirection(body) {
   var profile = normaliseSceneStyle(description);
   var palette = Array.isArray(body.palette) && body.palette.length
     ? body.palette.slice(0, 6) : SCENE_PALETTE[profile.key].slice();
-  var layout = buildSceneLayout(roomSpec, roomType, palette);
+  var seed = String(body.seed || crypto.randomBytes(5).toString('hex'));
+  var rand = makeSceneRandom(seed);
+  var layout = buildSceneLayout(roomSpec, roomType, palette, rand);
   var fmt = function (value) { return Number(value).toFixed(2); };
 
   var unchanged = [
@@ -1651,6 +1692,7 @@ function buildSceneArtDirection(body) {
     description: description,
     roomSpec: roomSpec,
     roomType: roomType,
+    seed: seed,
     layout: layout,
     generationMode: happyEnabled() ? 'happyoyster-text-to-world' : 'local-blueprint-3d',
     providerAvailable: happyEnabled() || !!process.env.SCENE_PROVIDER_URL
@@ -1663,7 +1705,10 @@ function attachSceneModels(art, callback) {
   getActiveCatalog(function (error, catalog) {
     if (error || !catalog) return callback(null, art);
     var products = allProducts(catalog.products);
-    var scored = recommend(products, {
+    var rand = makeSceneRandom(String(art.seed || '') + ':products');
+    /* Релевантность остаётся главной, но равнозначные товары выбираются
+     * по-разному для каждой генерации. */
+    var scored = shuffleScene(recommend(products, {
       palette: art.palette || [],
       style: art.catalogStyle || '',
       room: art.roomType || '',
@@ -1671,7 +1716,7 @@ function attachSceneModels(art, callback) {
       decorOnly: false,
       onlyNew: false,
       chosenIds: []
-    }).slice(0, 48);
+    }).slice(0, 48), rand);
     var used = Object.create(null);
     var assigned = [];
 
@@ -1686,7 +1731,7 @@ function attachSceneModels(art, callback) {
       scored.forEach(function (item) {
         if (used[item.product.id]) return;
         var model = item.product.model3d || Product3D.classify(item.product);
-        var score = item.score * 0.2;
+        var score = item.score * 0.2 + rand() * 4;
         if (allowed.indexOf(model.kind) >= 0) score += 35;
         else if (model.kind && model.kind !== 'box') score -= 18;
         if (slot.mount === 'ceiling' && model.mount === 'ceiling') score += 10;
@@ -1728,12 +1773,16 @@ function attachSceneModels(art, callback) {
 
     // Серверная проверка размещения (ограничения/пересечения/проёмы) — отдельный модуль.
     var placement = RoomPlacement && RoomPlacement.placeScene
-      ? RoomPlacement.placeScene(assigned, art.roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0.4, width: 0.9 }, window: { enabled: false } })
+      ? RoomPlacement.placeScene(assigned,
+          art.roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0.4, width: 0.9 }, window: { enabled: false } },
+          { seed: String(art.seed || '') + ':placement' })
       : { slots: assigned, placed: assigned, unplaced: [], validation: { ok: true, issues: [] } };
     art.layout = (placement.slots || assigned).map(function (slot) {
       // не отдаём внутренние поля
       var clean = Object.assign({}, slot);
       delete clean._placement;
+      delete clean._order;
+      delete clean._wallLocked;
       return clean;
     });
     art.placement = {
@@ -2009,7 +2058,7 @@ function handleScene(req, res, pathname, body) {
     }
     var art = buildSceneArtDirection({
       description: description, roomSpec: roomSpec,
-      roomType: body.roomType, palette: body.palette
+      roomType: body.roomType, palette: body.palette, seed: body.seed
     });
     attachSceneModels(art, function (error, enriched) {
       var result = error ? art : enriched;
@@ -2034,7 +2083,7 @@ function handleScene(req, res, pathname, body) {
     }
     var jobArt = buildSceneArtDirection({
       description: jobDescription, roomSpec: jobRoom,
-      roomType: body.roomType, palette: body.palette
+      roomType: body.roomType, palette: body.palette, seed: body.seed
     });
     attachSceneModels(jobArt, function (error, enrichedArt) {
       var art = error ? jobArt : enrichedArt;

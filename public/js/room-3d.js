@@ -384,6 +384,7 @@
      * 3D-модель товара, масштабированная по габаритам его карточки. */
     function addGlbObject(slot, color) {
       var model = slot.model3d || {};
+      if (String(model.kind || slot.kind || '').toLowerCase() === 'surface-floor') return false;
       var entry = requestAsset(model);
       if (!entry || entry.status !== 'ready' || !entry.data) return false;
       var geometry = entry.data;
@@ -405,7 +406,7 @@
       var targetD = safeDim(slot.d, safeDim(model.d, 0.5));
       var targetH = safeDim(mounted ? (slot.height || slot.h) : slot.h, safeDim(model.h, 0.5));
       var baseY = ceiling
-        ? safeDim(slot.y, spec.height - targetH - 0.05)
+        ? safeDim(slot.y, spec.height - targetH / 2 - 0.05) - targetH / 2
         : mounted
           ? (safeDim(slot.y, model.y || 1.5) - targetH / 2)
           : Math.max(0, Number(slot.y) || 0);
@@ -986,19 +987,22 @@
     }
 
     function addFloorSample(slot, color) {
-      var thickness = Math.max(0.02, slot.h || 0.02);
-      boxFaces(slot, slot.w, slot.d, thickness, 0.008, color, {
-        topColor: rgba(color, 1, 1.06), alpha: 0.98,
-        stroke: 'rgba(70,50,35,.25)'
-      });
-      var topY = 0.008 + thickness + 0.002;
-      var steps = Math.max(1, Math.round(slot.d / 0.28));
-      for (var i = 1; i < steps; i++) {
-        var z = -slot.d / 2 + (i / steps) * slot.d;
-        addLine(rotatedCorner(slot, -slot.w / 2 + 0.01, z, topY),
-          rotatedCorner(slot, slot.w / 2 - 0.01, z, topY), rgba(color, 1, 0.7), 1, 0.55);
+      /* Материал пола покрывает всю комнату, а не маленький лоскут в центре. */
+      var y = 0.003;
+      var points = [
+        { x: -spec.length / 2, y: y, z: -spec.width / 2 },
+        { x: spec.length / 2, y: y, z: -spec.width / 2 },
+        { x: spec.length / 2, y: y, z: spec.width / 2 },
+        { x: -spec.length / 2, y: y, z: spec.width / 2 }
+      ];
+      addPolygon(points, color, { shade: 1.02, alpha: 0.72, stroke: 'rgba(70,50,35,.12)' });
+      var step = 0.6;
+      for (var x = -spec.length / 2 + step; x < spec.length / 2; x += step) {
+        addLine({ x: x, y: y + 0.002, z: -spec.width / 2 },
+          { x: x, y: y + 0.002, z: spec.width / 2 }, rgba(color, 1, 0.7), 1, 0.45);
       }
-      addLabel(labelPoint(slot, 0.18), slot.label || slot.product && slot.product.name);
+      addLabel({ x: 0, y: 0.18, z: -spec.width / 2 + 0.18 },
+        slot.label || slot.product && slot.product.name);
     }
 
     function addWallDisc(slot, radius, color) {

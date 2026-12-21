@@ -16,6 +16,40 @@
   function n(value, fallback) { value = Number(value); return isFinite(value) ? value : fallback; }
   function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
 
+  /* Детерминированный генератор: один seed на сцену даёт разную раскладку
+   * между генерациями, но одинаковый результат при повторном просмотре задачи. */
+  function makeRandom(seed) {
+    var text = String(seed == null ? '' : seed);
+    var hash = 2166136261;
+    for (var i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = (hash * 16777619) >>> 0;
+    }
+    return function () {
+      hash = (hash + 0x6d2b79f5) >>> 0;
+      var t = hash;
+      t = (t * (t ^ 15)) >>> 0;
+      t ^= t + (((t ^ 7) * 61) >>> 0);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffle(list, rand) {
+    var out = list.slice();
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(rand() * (i + 1));
+      var tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+  function wallRotation(wall) {
+    if (wall === 'south') return Math.PI;
+    if (wall === 'west') return -Math.PI / 2;
+    if (wall === 'east') return Math.PI / 2;
+    return 0;
+  }
+
   function roomBox(spec) {
     var L = n(spec && spec.length, 5);
     var W = n(spec && spec.width, 4);
@@ -41,6 +75,28 @@
     return /lamp-pendant|lamp-chandelier|lamp-ceiling/.test(k);
   }
   function isFloorSample(slot) { return slot && (slot.kind === 'surface-floor' || slot.kind === 'rug'); }
+  function isFloorFinish(slot) {
+    if (!slot) return false;
+    if (String(slot.kind || '').toLowerCase() === 'surface-floor') return true;
+    return String((slot.model3d && slot.model3d.kind) || '').toLowerCase() === 'surface-floor';
+  }
+  function isWallFurniture(slot) {
+    return !!slot && /sofa|bed|wardrobe|dresser|console|nightstand/.test(String(slot.kind || ''));
+  }
+
+  /* Мягкие текстильные товары (ковёр, плед) могут лежать на мебели или полу:
+   * это не твёрдое пересечение габаритов, а естественный слой. */
+  function isSoftLayer(slot) {
+    if (!slot) return false;
+    var kind = String(slot.kind || '').toLowerCase();
+    var modelKind = String((slot.model3d && slot.model3d.kind) || '').toLowerCase();
+    return /surface-floor|rug|throw|pillow/.test(kind) || /surface-floor|rug|throw/.test(modelKind);
+  }
+  function isDrape(slot) {
+    if (!slot) return false;
+    return String(slot.kind || '').toLowerCase() === 'pillow' ||
+      String((slot.model3d && slot.model3d.kind) || '').toLowerCase() === 'throw';
+  }
 
   function slotSize(slot) {
     if (isWallSlot(slot) && !isCeilingSlot(slot)) {
@@ -215,6 +271,9 @@
   function collides(slot, others, spec, padding) {
     padding = n(padding, 0.06);
     if (!slot) return null;
+    /* Отделка пола рисуется покрытием всей комнаты, поэтому её небольшой
+     * габарит в слоте не должен участвовать в проверке пересечений. */
+    if (isFloorFinish(slot)) return null;
     if (isCeilingSlot(slot)) {
       var cb = aabb(slot, padding);
       if (cb.maxY > roomBox(spec).H + 0.03 || cb.minY < 1.8) return { type: 'bounds' };
@@ -234,12 +293,12 @@
     for (var j = 0; j < others.length; j++) {
       var o = others[j];
       if (!o || o === slot) continue;
-      if (isCeilingSlot(o)) continue;
+      if (isCeilingSlot(o) || isFloorFinish(o)) continue;
       if (isWallSlot(slot) && isWallSlot(o)) { if (slot.wall !== o.wall) continue; }
       if (isWallSlot(slot) !== isWallSlot(o)) continue;
-      // rugs/floor samples can layer with nothing? allow rug under furniture? no, avoid intersections except rug below handled by kind
-      var ignorePair = (isFloorSample(slot) && !isFloorSample(o)) || (!isFloorSample(slot) && isFloorSample(o));
-      if (ignorePair && (slot.kind === 'rug' || o.kind === 'rug' || slot.kind === 'surface-floor' || o.kind === 'surface-floor')) continue;
+      /* Ковёр, отделка пола и плед — слои: они могут лежать под/на мебели.
+       * Два таких же слоя между собой всё ещё проверяются на пересечение. */
+      if (isSoftLayer(slot) !== isSoftLayer(o)) continue;
 
       var bBox = aabb(o, padding);
       if (!aabbOverlap(aBox, bBox)) continue;
@@ -274,7 +333,7 @@
     return 50;
   }
 
-  function snapWallSlot(slot, spec) {
+  function snapWallSlot(slot, spec, rand) {
     if (!isWallSlot(slot) || isCeilingSlot(slot)) return slot;
     var wall = WALLS.indexOf(slot.wall) >= 0 ? slot.wall : 'north';
     slot.wall = wall;
@@ -295,8 +354,11 @@
       return false;
     }
     if (blocked(s)) {
-      for (var step = 0.05; step <= len - along - 0.04; step += 0.08) {
-        if (!blocked(step)) { s = step; break; }
+      var reverse = rand && rand() < 0.5;
+      var last = Math.max(0.05, len - along - 0.05);
+      for (var step = 0.05; step <= last; step += 0.08) {
+        var probe = reverse ? last - (step - 0.05) : step;
+        if (!blocked(probe)) { s = probe; break; }
       }
     }
     slot.s = s;
@@ -308,8 +370,8 @@
     var box = roomBox(spec);
     if (wall === 'north') { slot.x = -box.L / 2 + s + along / 2; slot.z = -box.W / 2 + depth / 2 + 0.01; slot.rot = 0; }
     if (wall === 'south') { slot.x = -box.L / 2 + s + along / 2; slot.z = box.W / 2 - depth / 2 - 0.01; slot.rot = Math.PI; }
-    if (wall === 'west') { slot.x = -box.L / 2 + depth / 2 + 0.01; slot.z = -box.W / 2 + s + along / 2; slot.rot = Math.PI / 2; }
-    if (wall === 'east') { slot.x = box.L / 2 - depth / 2 - 0.01; slot.z = -box.W / 2 + s + along / 2; slot.rot = -Math.PI / 2; }
+    if (wall === 'west') { slot.x = -box.L / 2 + depth / 2 + 0.01; slot.z = -box.W / 2 + s + along / 2; slot.rot = wallRotation('west'); }
+    if (wall === 'east') { slot.x = box.L / 2 - depth / 2 - 0.01; slot.z = -box.W / 2 + s + along / 2; slot.rot = wallRotation('east'); }
     // don't hang over window
     if (spec.window && spec.window.enabled && spec.window.wall === wall) {
       var winTop = n(spec.window.sill, 0.8) + n(spec.window.height, 1.4);
@@ -344,49 +406,149 @@
     if (k === 'plant') return { x: box.L * 0.28, z: box.W * 0.28, rot: 0 };
     return { x: n(slot.x, 0), z: n(slot.z, 0), rot: n(slot.rot, 0) };
   }
-  function candidatesFor(slot, spec, placed) {
+  function floorWallPoint(spec, wall, s, width, depth) {
     var box = roomBox(spec);
+    var center = s + width / 2;
+    if (wall === 'south') return { x: -box.L / 2 + center, z: box.W / 2 - depth, rot: wallRotation(wall) };
+    if (wall === 'west') return { x: -box.L / 2 + depth, z: -box.W / 2 + center, rot: wallRotation(wall) };
+    if (wall === 'east') return { x: box.L / 2 - depth, z: -box.W / 2 + center, rot: wallRotation(wall) };
+    return { x: -box.L / 2 + center, z: -box.W / 2 + depth, rot: wallRotation(wall) };
+  }
+
+  function alongWallValue(slot, spec, wall) {
+    var box = roomBox(spec);
+    var size = slotSize(slot);
+    var center = (wall === 'north' || wall === 'south')
+      ? n(slot.x, 0) + box.L / 2
+      : n(slot.z, 0) + box.W / 2;
+    return clamp(center - size.w / 2, 0.04, Math.max(0.04, wallLength(spec, wall) - size.w - 0.04));
+  }
+
+  /* Ставит крупную мебель вплотную к стене: локальная задняя грань (-Z)
+   * после поворота оказывается у выбранной стены. */
+  function placeFloorFurnitureAtWall(slot, spec, wall, s) {
+    var size = slotSize(slot);
+    var len = wallLength(spec, wall);
+    var along = clamp(n(s, alongWallValue(slot, spec, wall)), 0.04,
+      Math.max(0.04, len - size.w - 0.04));
+    var point = floorWallPoint(spec, wall, along, size.w, size.d / 2 + 0.06);
+    slot.wall = wall;
+    slot.s = along;
+    slot.x = point.x;
+    slot.z = point.z;
+    slot.rot = wallRotation(wall);
+    clampFloorSlot(slot, spec);
+    return slot;
+  }
+
+  /* Плед/подушка раскладываются на ближайшей мебели: товар остаётся в сцене
+   * и не превращается в огромную плиту посреди комнаты. */
+  function drapeOnSupport(slot, placed, spec) {
+    if (!isDrape(slot)) return slot;
+    var supportKinds = /sofa|bed|armchair|table|desk|console|dresser/;
+    var support = null;
+    var best = Infinity;
+    placed.forEach(function (item) {
+      if (!item || isSoftLayer(item) || isWallSlot(item) || isCeilingSlot(item)) return;
+      if (!supportKinds.test(String(item.kind || ''))) return;
+      var dx = n(item.x, 0) - n(slot.x, 0);
+      var dz = n(item.z, 0) - n(slot.z, 0);
+      var dist = dx * dx + dz * dz;
+      if (dist < best) { best = dist; support = item; }
+    });
+    if (!support) return slot;
+    var height = n(support.h, 0.5);
+    var seat = /sofa|bed|armchair/.test(String(support.kind || '')) ? 0.48 : 1;
+    slot.x = n(support.x, 0);
+    slot.z = n(support.z, 0);
+    slot.rot = n(support.rot, 0);
+    slot.y = n(support.y, 0) + height * seat;
+    slot.wall = null;
+    slot.s = null;
+    clampFloorSlot(slot, spec);
+    return slot;
+  }
+
+  function candidatesFor(slot, spec, placed, rand) {
+    var box = roomBox(spec);
+    var size = slotSize(slot);
     var out = [];
     var base = { x: n(slot.x, 0), z: n(slot.z, 0), rot: n(slot.rot, 0), wall: slot.wall, s: slot.s, y: slot.y };
+    rand = rand || makeRandom('candidates');
+
     if (isCeilingSlot(slot)) {
-      out.push({ x: base.x, z: base.z, y: box.H - 0.25, rot: base.rot });
-      out.push({ x: 0, z: 0, y: box.H - 0.25, rot: 0 });
+      var cy = box.H - size.h / 2 - 0.05;
+      out.push({ x: base.x, z: base.z, y: cy, rot: base.rot });
+      out.push({ x: 0, z: 0, y: cy, rot: 0 });
       return out;
     }
     if (isWallSlot(slot)) {
-      var walls = slot.wall ? [slot.wall].concat(WALLS.filter(function (w) { return w !== slot.wall; })) : WALLS;
+      var walls = shuffle(slot.wall ? [slot.wall].concat(WALLS.filter(function (w) { return w !== slot.wall; })) : WALLS, rand);
       walls.forEach(function (wall) {
         var len = wallLength(spec, wall);
-        var w = n(slot.width, n(slot.w, 0.6));
-        [n(slot.s, len / 2 - w / 2), len * 0.15, len * 0.35, len * 0.5 - w / 2, len * 0.65 - w, len * 0.82 - w]
+        var w = n(slot.width, size.w);
+        var along = n(slot.s, len / 2 - w / 2);
+        [along, len * 0.12, len * 0.32, len * 0.5 - w / 2, len * 0.68 - w, len * 0.88 - w]
           .forEach(function (s) { out.push({ wall: wall, s: s, y: base.y }); });
       });
-      return out;
+      return shuffle(out, rand);
     }
+
     var anchor = anchorPosition(slot, spec);
     out.push(base);
     out.push({ x: anchor.x, z: anchor.z, rot: base.rot });
-    var stepX = Math.max(0.35, box.L / 6);
-    var stepZ = Math.max(0.35, box.W / 6);
-    for (var gx = -2; gx <= 2; gx++) {
-      for (var gz = -2; gz <= 2; gz++) out.push({ x: gx * stepX * 0.7, z: gz * stepZ * 0.7, rot: base.rot });
+
+    /* Плотная сетка по всей комнате: простые 5×5 точек не находили свободное
+     * место и приводили к наложению предметов. */
+    var usableX = Math.max(0.1, box.L - size.w - 0.18);
+    var usableZ = Math.max(0.1, box.W - size.d - 0.18);
+    var stepX = clamp(usableX / 12, 0.28, 0.55);
+    var stepZ = clamp(usableZ / 10, 0.28, 0.55);
+    for (var gx = -usableX / 2; gx <= usableX / 2 + 0.01; gx += stepX) {
+      for (var gz = -usableZ / 2; gz <= usableZ / 2 + 0.01; gz += stepZ) {
+        out.push({
+          x: gx + (rand() - 0.5) * stepX * 0.35,
+          z: gz + (rand() - 0.5) * stepZ * 0.35,
+          rot: base.rot
+        });
+      }
     }
+
+    /* Крупная мебель сначала пробует стать вплотную к стене — тогда спинка
+     * дивана и задняя сторона шкафа оказываются у стены, а не в центре. */
+    if (/sofa|bed|wardrobe|dresser|console|nightstand/.test(String(slot.kind || ''))) {
+      var preferred = slot.wall ? [slot.wall].concat(WALLS.filter(function (w) { return w !== slot.wall; })) : WALLS;
+      shuffle(preferred, rand).forEach(function (wall) {
+        var len = wallLength(spec, wall);
+        var current = (wall === 'north' || wall === 'south') ? base.x + box.L / 2 : base.z + box.W / 2;
+        [current, len * 0.14, len * 0.34, len * 0.5, len * 0.66, len * 0.86].forEach(function (center) {
+          var s = clamp(center - size.w / 2, 0.04, Math.max(0.04, len - size.w - 0.04));
+          var point = floorWallPoint(spec, wall, s, size.w, size.d / 2 + 0.035);
+          out.push({ x: point.x, z: point.z, rot: point.rot, wall: wall, s: s, y: base.y });
+        });
+      });
+    }
+
     placed.forEach(function (p) {
       if (!p || isWallSlot(p) || isCeilingSlot(p)) return;
       var sameZone = zoneFor(p) === zoneFor(slot);
       if (!sameZone && !(slot.dependsOn && slot.dependsOn === p.id)) return;
       var dx = (n(p.w, 0.5) + n(slot.w, 0.5)) / 2 + 0.18;
       var dz = (n(p.d, 0.5) + n(slot.d, 0.5)) / 2 + 0.18;
-      [[dx,0],[-dx,0],[0,dz],[0,-dz],[dx,dz],[-dx,dz],[dx,-dz],[-dx,-dz]].forEach(function (d) {
+      [[dx, 0], [-dx, 0], [0, dz], [0, -dz], [dx, dz], [-dx, dz], [dx, -dz], [-dx, -dz]].forEach(function (d) {
         out.push({ x: n(p.x, 0) + d[0], z: n(p.z, 0) + d[1], rot: base.rot });
       });
     });
+
+    var cardinals = shuffle([0, Math.PI / 2, Math.PI, -Math.PI / 2], rand);
     var expanded = [];
     out.forEach(function (c) {
       expanded.push(c);
-      [0, Math.PI / 2, Math.PI, -Math.PI / 2].forEach(function (r) { expanded.push(Object.assign({}, c, { rot: r })); });
+      cardinals.forEach(function (r) {
+        if (Math.abs(r - n(c.rot, 0)) > 0.001) expanded.push(Object.assign({}, c, { rot: r }));
+      });
     });
-    return expanded;
+    return shuffle(expanded, rand);
   }
 
   function applyCandidate(slot, cand) {
@@ -400,8 +562,8 @@
     return slot;
   }
 
-  function placementScore(slot, spec, placed) {
-    var score = 0;
+  function placementScore(slot, spec, placed, rand) {
+    var score = rand ? rand() * 0.65 : 0;
     var box = roomBox(spec);
     var c = slotCenter(slot);
     score -= Math.abs(n(slot.x, 0)) * 0.01;
@@ -430,20 +592,38 @@
       var wallDist = Math.min(c.x - box.minX, box.maxX - c.x, c.z - box.minZ, box.maxZ - c.z);
       if (wallDist < 0.25) score -= (0.25 - wallDist) * 2;
     }
+    /* Крупная мебель должна быть у стены; это также фиксирует спинку дивана. */
+    if (!isWallSlot(slot) && !isCeilingSlot(slot) &&
+        /sofa|bed|wardrobe|dresser|console|nightstand/.test(String(slot.kind || ''))) {
+      var distances = {
+        north: c.z - box.minZ, south: box.maxZ - c.z,
+        west: c.x - box.minX, east: box.maxX - c.x
+      };
+      var nearest = WALLS.reduce(function (bestWall, wall) {
+        return distances[wall] < distances[bestWall] ? wall : bestWall;
+      }, 'north');
+      score += Math.max(0, 0.5 - distances[nearest]) * 5;
+      if (slot.wall === nearest) score += 0.9;
+    }
     return score;
   }
   function placeScene(slots, spec, options) {
     options = options || {};
+    var rand = options.rand || makeRandom(options.seed || Date.now());
     var list = Array.isArray(slots) ? slots.map(function (s) { return Object.assign({}, s); }) : [];
     var placed = [];
     var unplaced = [];
     var issues = [];
 
-    list.sort(function (a, b) { return priorityFor(a) - priorityFor(b); });
+    list.forEach(function (s) { s._order = rand(); });
+    list.sort(function (a, b) {
+      return (priorityFor(a) - priorityFor(b)) || (n(a._order, 0) - n(b._order, 0));
+    });
 
     list.forEach(function (slot) {
       slot.zone = zoneFor(slot);
       slot._placement = { ok: false, reason: null };
+      slot._wallLocked = false;
       var size = slotSize(slot);
       if (size.w <= 0 || size.d <= 0 || size.h <= 0) {
         slot._placement = { ok: false, reason: { type: 'invalid-size' } };
@@ -452,7 +632,7 @@
         return;
       }
 
-      var candidates = candidatesFor(slot, spec, placed);
+      var candidates = candidatesFor(slot, spec, placed, rand);
       var best = null;
       var bestScore = -Infinity;
       var bestReason = null;
@@ -461,13 +641,17 @@
         var cand = candidates[i];
         var trial = Object.assign({}, slot);
         applyCandidate(trial, cand);
-        if (isWallSlot(trial) && !isCeilingSlot(trial)) snapWallSlot(trial, spec);
+        if (isWallSlot(trial) && !isCeilingSlot(trial)) snapWallSlot(trial, spec, rand);
         else if (!isCeilingSlot(trial)) clampFloorSlot(trial, spec);
-        else { trial.y = roomBox(spec).H - 0.25; trial.x = clamp(n(trial.x, 0), roomBox(spec).minX + 0.2, roomBox(spec).maxX - 0.2); trial.z = clamp(n(trial.z, 0), roomBox(spec).minZ + 0.2, roomBox(spec).maxZ - 0.2); }
+        else {
+          trial.y = roomBox(spec).H - slotSize(trial).h / 2 - 0.05;
+          trial.x = clamp(n(trial.x, 0), roomBox(spec).minX + 0.2, roomBox(spec).maxX - 0.2);
+          trial.z = clamp(n(trial.z, 0), roomBox(spec).minZ + 0.2, roomBox(spec).maxZ - 0.2);
+        }
 
         var reason = collides(trial, placed, spec, 0.06);
         if (reason) { bestReason = reason; continue; }
-        var score = placementScore(trial, spec, placed) + (i === 0 ? 0.4 : 0);
+        var score = placementScore(trial, spec, placed, rand) + (i === 0 ? 0.3 : 0);
         if (score > bestScore) { bestScore = score; best = trial; }
       }
 
@@ -477,41 +661,50 @@
         placed.push(slot);
       } else {
         // keep clamped original for diagnostics but mark as unplaced (do not force into scene)
-        if (isWallSlot(slot) && !isCeilingSlot(slot)) snapWallSlot(slot, spec);
+        if (isWallSlot(slot) && !isCeilingSlot(slot)) snapWallSlot(slot, spec, rand);
         else if (!isCeilingSlot(slot)) clampFloorSlot(slot, spec);
         slot._placement = { ok: false, reason: bestReason || { type: 'no-free-space' } };
         unplaced.push(slot);
-        issues.push({ id: slot.id || slot.kind, type: (slot._placement.reason && slot._placement.reason.type) || 'no-free-space', kind: slot.kind });
+        issues.push({
+          id: slot.id || slot.kind,
+          type: (slot._placement.reason && slot._placement.reason.type) || 'no-free-space',
+          kind: slot.kind,
+          reason: slot._placement.reason || { type: 'no-free-space' }
+        });
       }
     });
 
     // Second pass for unplaced: satisfy hard constraints (bounds/openings/intersections) if any free spot exists.
     var stillUnplaced = [];
     unplaced.forEach(function (slot) {
-      var candidates = candidatesFor(slot, spec, placed);
+      var candidates = candidatesFor(slot, spec, placed, rand);
       var best = null;
       var bestScore = -Infinity;
-      for (var i = 0; i < candidates.length; i++) {
-        var cand = candidates[i];
-        var trial = Object.assign({}, slot);
-        applyCandidate(trial, cand);
-        if (isWallSlot(trial) && !isCeilingSlot(trial)) snapWallSlot(trial, spec);
-        else if (!isCeilingSlot(trial)) clampFloorSlot(trial, spec);
-        else { trial.y = roomBox(spec).H - 0.25; trial.x = clamp(n(trial.x, 0), roomBox(spec).minX + 0.2, roomBox(spec).maxX - 0.2); trial.z = clamp(n(trial.z, 0), roomBox(spec).minZ + 0.2, roomBox(spec).maxZ - 0.2); }
-        var reason = collides(trial, placed, spec, 0.04);
-        if (reason) continue;
-        var score = placementScore(trial, spec, placed);
-        if (score > bestScore) { bestScore = score; best = trial; }
-      }
+      [0.05, 0.03].forEach(function (padding) {
+        if (best) return;
+        for (var i = 0; i < candidates.length; i++) {
+          var cand = candidates[i];
+          var trial = Object.assign({}, slot);
+          applyCandidate(trial, cand);
+          if (isWallSlot(trial) && !isCeilingSlot(trial)) snapWallSlot(trial, spec, rand);
+          else if (!isCeilingSlot(trial)) clampFloorSlot(trial, spec);
+          else {
+            trial.y = roomBox(spec).H - slotSize(trial).h / 2 - 0.05;
+            trial.x = clamp(n(trial.x, 0), roomBox(spec).minX + 0.2, roomBox(spec).maxX - 0.2);
+            trial.z = clamp(n(trial.z, 0), roomBox(spec).minZ + 0.2, roomBox(spec).maxZ - 0.2);
+          }
+          if (collides(trial, placed, spec, padding)) continue;
+          var score = placementScore(trial, spec, placed, rand);
+          if (score > bestScore) { bestScore = score; best = trial; }
+        }
+      });
       if (best) {
         Object.keys(best).forEach(function (k) { slot[k] = best[k]; });
         slot._placement = { ok: true, reason: null, recovered: true, score: bestScore };
         placed.push(slot);
-        // remove from issues
         issues = issues.filter(function (it) { return !(it.id === (slot.id || slot.kind) && it.kind === slot.kind); });
       } else {
-        // ensure at least hard bounds/opening safety where possible
-        if (isWallSlot(slot) && !isCeilingSlot(slot)) snapWallSlot(slot, spec);
+        if (isWallSlot(slot) && !isCeilingSlot(slot)) snapWallSlot(slot, spec, rand);
         else if (!isCeilingSlot(slot)) clampFloorSlot(slot, spec);
         stillUnplaced.push(slot);
       }
@@ -522,49 +715,104 @@
     placed.forEach(function (slot) {
       if (isWallSlot(slot) || isCeilingSlot(slot)) return;
       var prevRot = n(slot.rot, 0);
+      var prevWall = slot.wall;
+      var prevX = n(slot.x, 0);
+      var prevZ = n(slot.z, 0);
+      var prevS = n(slot.s, 0);
       var nextRot = prevRot;
-      if (slot.kind === 'chair' || slot.kind === 'stool') {
-        var table = placed.find(function (p) { return p.kind === 'table' || p.kind === 'desk'; });
-        if (table) nextRot = Math.atan2(n(table.z,0) - n(slot.z,0), n(table.x,0) - n(slot.x,0)) - Math.PI / 2;
-      } else if (slot.kind === 'sofa' || slot.kind === 'armchair') {
-        var target = placed.find(function (p) { return p.kind === 'table'; }) || { x: 0, z: 0 };
-        nextRot = Math.atan2(n(target.z,0) - n(slot.z,0), n(target.x,0) - n(slot.x,0)) - Math.PI / 2;
-      } else if (slot.kind === 'bed') {
-        var b = roomBox(spec);
-        var dNorth = Math.abs(n(slot.z,0) - b.minZ);
-        var dSouth = Math.abs(b.maxZ - n(slot.z,0));
-        nextRot = dNorth <= dSouth ? 0 : Math.PI;
+      var wallFurniture = isWallFurniture(slot);
+
+      if (slot.kind === 'chair' || slot.kind === 'stool' || slot.kind === 'armchair') {
+        var target = placed.find(function (p) { return p.kind === 'table' || p.kind === 'desk' || p.kind === 'sofa'; });
+        if (target) nextRot = Math.atan2(n(target.z,0) - n(slot.z,0), n(target.x,0) - n(slot.x,0)) - Math.PI / 2;
+      } else if (wallFurniture) {
+        var box = roomBox(spec);
+        var distances = { north: n(slot.z,0) - box.minZ, south: box.maxZ - n(slot.z,0),
+          west: n(slot.x,0) - box.minX, east: box.maxX - n(slot.x,0) };
+        var nearest = WALLS.reduce(function (best, item) {
+          return distances[item] < distances[best] ? item : best;
+        }, 'north');
+        var walls = [nearest];
+        if (prevWall && walls.indexOf(prevWall) < 0) walls.push(prevWall);
+        WALLS.forEach(function (wall) { if (walls.indexOf(wall) < 0) walls.push(wall); });
+
+        /* Сначала пробуем ту же точку у стены, затем несколько других мест.
+         * Порядок стен меняется по seed, но спинка всегда смотрит на стену. */
+        var found = false;
+        var others = placed.filter(function (p) { return p !== slot; });
+        /* Если у стены мешают только мелкие предметы, ставим мебель и
+         * переносим эти предметы в correction pass ниже. */
+        var searchSets = [others, others.filter(function (p) { return priorityFor(p) < 40; })];
+        for (var si = 0; si < searchSets.length && !found; si++) {
+          for (var wi = 0; wi < walls.length && !found; wi++) {
+            var wall = walls[wi];
+            var len = wallLength(spec, wall);
+            var baseAlong = slot.wall === wall ? alongWallValue(slot, spec, wall) : len / 2 - slotSize(slot).w / 2;
+            var sizeW = slotSize(slot).w;
+            var variants = [baseAlong, 0.08, len * 0.12, len * 0.32, len * 0.5 - sizeW / 2,
+              len * 0.68 - sizeW, len * 0.88 - sizeW, len - sizeW - 0.08];
+            for (var vi = 0; vi < variants.length && !found; vi++) {
+              placeFloorFurnitureAtWall(slot, spec, wall, variants[vi]);
+              if (!collides(slot, searchSets[si], spec, 0.04)) {
+                nextRot = n(slot.rot, prevRot);
+                found = true;
+              }
+            }
+          }
+        }
+        if (found) {
+          /* Не даём финальному safety pass оторвать мебель от стены: мелкие
+           * предметы будут отодвинуты на своих итерациях ниже. */
+          slot._wallLocked = true;
+        } else {
+          slot.wall = prevWall;
+          slot.x = prevX;
+          slot.z = prevZ;
+          slot.s = prevS;
+          slot.rot = prevRot;
+          slot._wallLocked = false;
+          clampFloorSlot(slot, spec);
+        }
+        return;
       } else {
         return;
       }
+
       slot.rot = nextRot;
       clampFloorSlot(slot, spec);
       var others = placed.filter(function (p) { return p !== slot; });
       if (collides(slot, others, spec, 0.04)) {
-        slot.rot = prevRot;
-        clampFloorSlot(slot, spec);
-        // try cardinal rotations
-        var cardinals = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+        var variants = wallFurniture
+          ? WALLS.map(function (wall) { return { wall: wall, rot: wallRotation(wall) }; })
+          : [0, Math.PI / 2, Math.PI, -Math.PI / 2].map(function (rot) { return { wall: slot.wall, rot: rot }; });
         var ok = false;
-        for (var i = 0; i < cardinals.length; i++) {
-          slot.rot = cardinals[i];
+        for (var i = 0; i < variants.length; i++) {
+          slot.rot = variants[i].rot;
+          slot.wall = variants[i].wall;
           clampFloorSlot(slot, spec);
           if (!collides(slot, others, spec, 0.04)) { ok = true; break; }
         }
-        if (!ok) { slot.rot = prevRot; clampFloorSlot(slot, spec); }
+        if (!ok) { slot.rot = prevRot; slot.wall = prevWall; clampFloorSlot(slot, spec); }
       }
+    });
+
+    // мягкий текстиль раскладывается на ближайшей мебели
+    placed.forEach(function (slot) {
+      if (!isDrape(slot)) return;
+      drapeOnSupport(slot, placed.filter(function (p) { return p !== slot; }), spec);
     });
 
     // post-orientation safety pass: fix any remaining collisions/bounds by nudging
     placed.forEach(function (slot) {
-      if (isWallSlot(slot)) { snapWallSlot(slot, spec); return; }
+      if (slot._wallLocked) return;
+      if (isWallSlot(slot)) { snapWallSlot(slot, spec, rand); return; }
       if (isCeilingSlot(slot)) return;
       clampFloorSlot(slot, spec);
       var others = placed.filter(function (p) { return p !== slot; });
       if (!collides(slot, others, spec, 0.04)) return;
       var base = { x: slot.x, z: slot.z, rot: slot.rot };
       var fixed = false;
-      var dirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+      var dirs = shuffle([[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]], rand);
       for (var r = 0.08; r <= 1.2 && !fixed; r += 0.08) {
         for (var di = 0; di < dirs.length; di++) {
           slot.x = base.x + dirs[di][0] * r;
@@ -577,17 +825,26 @@
       if (!fixed) { slot.x = base.x; slot.z = base.z; slot.rot = base.rot; clampFloorSlot(slot, spec); }
     });
 
+    var validation = validateLayout(placed, spec);
+    /* Отказы размещения должны быть видны в отчёте, а не исчезать вместе
+     * с неразмещённым товаром. */
+    issues.forEach(function (issue) {
+      var duplicate = validation.issues.some(function (item) {
+        return item.type === issue.type && item.id === issue.id && item.kind === issue.kind;
+      });
+      if (!duplicate) validation.issues.push(issue);
+    });
     var result = {
       slots: list,
       placed: placed,
       unplaced: unplaced,
-      issues: issues,
-      ok: unplaced.length === 0
+      issues: validation.issues,
+      ok: unplaced.length === 0 && validation.ok
     };
-    result.validation = validateLayout(placed, spec);
+    result.validation = validation;
     result.validation.unplacedCount = unplaced.length;
     result.validation.placedCount = placed.length;
-    result.validation.ok = result.validation.ok && unplaced.length === 0;
+    result.validation.ok = validation.ok && unplaced.length === 0;
     return result;
   }
 
@@ -596,11 +853,13 @@
     var issues = [];
     for (var i = 0; i < list.length; i++) {
       var a = list[i];
+      if (isFloorFinish(a)) continue;
       if (!isCeilingSlot(a) && !insideRoom(a, spec)) issues.push({ type: 'bounds', index: i, kind: a.kind, id: a.id });
       var opening = blocksOpening(a, spec);
       if (opening) issues.push({ type: opening.type, index: i, kind: a.kind, wall: opening.wall, id: a.id });
       for (var j = i + 1; j < list.length; j++) {
         var b = list[j];
+        if (isFloorFinish(b)) continue;
         if (isCeilingSlot(a) && isCeilingSlot(b)) {
           if (aabbOverlap(aabb(a, 0.03), aabb(b, 0.03))) issues.push({ type: 'intersection', a: a.kind, b: b.kind });
           continue;
@@ -608,8 +867,7 @@
         if (isCeilingSlot(a) || isCeilingSlot(b)) continue;
         if (isWallSlot(a) !== isWallSlot(b)) continue;
         if (isWallSlot(a) && isWallSlot(b) && a.wall !== b.wall) continue;
-        var ignorePair = (isFloorSample(a) && !isFloorSample(b)) || (!isFloorSample(a) && isFloorSample(b));
-        if (ignorePair && (a.kind === 'rug' || b.kind === 'rug' || a.kind === 'surface-floor' || b.kind === 'surface-floor')) continue;
+        if (isSoftLayer(a) !== isSoftLayer(b)) continue;
         if (aabbOverlap(aabb(a, 0.02), aabb(b, 0.02))) {
           if (satOverlap(obbCorners(a), obbCorners(b), 0)) issues.push({ type: 'intersection', a: a.kind || a.id, b: b.kind || b.id });
         }

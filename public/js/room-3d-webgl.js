@@ -68,6 +68,12 @@
 
   /* У мебели `wall` означает только «приставлена к стене», а не монтаж.
    * Настенными считаются реально навесные категории — как в room-placement. */
+  function floorFinish(slot) {
+    if (!slot) return false;
+    return String(slot.kind || '').toLowerCase() === 'surface-floor' ||
+      String((slot.model3d && slot.model3d.kind) || '').toLowerCase() === 'surface-floor';
+  }
+
   function wallMounted(slot) {
     if (!slot) return false;
     if (slot.mount === 'wall') return true;
@@ -192,97 +198,115 @@
 
   /* Процедурная геометрия используется только пока GLB в очереди/ошибке:
    * это габаритная модель из каталога, а не фотография карточки. */
-  function fallbackObject(slot, index, transform, tint, palette) {
-    var group = new THREE.Group();
+  function fallbackObject(slot, index, transform, tint, palette, spec) {
     var w = transform.w, d = transform.d, h = transform.h;
     var y = transform.baseY;
     var kind = ((slot.model3d && slot.model3d.kind) || slot.kind || 'box').toLowerCase();
+    var ceiling = kind === 'lamp-pendant' || kind === 'lamp-chandelier' || kind === 'lamp-ceiling' ||
+      slot.mount === 'ceiling' || (slot.model3d && slot.model3d.mount === 'ceiling');
+    /* Навесные объекты центрируются по y, напольные стоят на baseY. */
+    var centerY = ceiling ? y : y + h / 2;
     var dark = palette[3];
     var light = palette[0];
 
-    if (kind === 'surface-floor' || kind === 'rug' || kind === 'throw') {
-      addBox(group, w, kind === 'rug' ? 0.03 : 0.014, d, transform.x, y + 0.015, transform.z, tint, { castShadow: false });
+    /* Отделка пола — это покрытие всей комнаты, а не маленький коврик
+     * посреди сцены: иначе товар выглядит как наложенный предмет. */
+    if (kind === 'surface-floor') {
+      var floorGroup = new THREE.Group();
+      addBox(floorGroup, num(spec && spec.length, 5), 0.008, num(spec && spec.width, 4),
+        0, 0.006, 0, tint, { castShadow: false, roughness: 0.95 });
+      return floorGroup;
+    }
+
+    /* Вся процедурная мебель строится в локальных координатах и поворачивается
+     * вместе со слотом. Иначе OBB из room-placement и видимая геометрия
+     * расходятся, и товары визуально налегают друг на друга. */
+    var group = new THREE.Group();
+    group.position.set(transform.x, 0, transform.z);
+    group.rotation.y = -transform.rot;
+
+    if (kind === 'rug' || kind === 'throw') {
+      addBox(group, w, kind === 'rug' ? 0.03 : 0.014, d, 0, y + 0.015, 0, tint, { castShadow: false });
       return group;
     }
     if (kind === 'surface-wall' || kind === 'artwork' || kind === 'mirror' || kind === 'frame' || kind === 'clock') {
-      addBox(group, w, h, Math.max(0.025, d), transform.x, y + h / 2, transform.z, tint, { roughness: 0.7 });
+      addBox(group, w, h, Math.max(0.025, d), 0, centerY, 0, tint, { roughness: 0.7 });
       addBox(group, Math.max(0.02, w - 0.05), Math.max(0.02, h - 0.05), 0.012,
-        transform.x, y + h / 2, transform.z, light, { castShadow: false, roughness: 0.9 });
+        0, centerY, 0, light, { castShadow: false, roughness: 0.9 });
       return group;
     }
     if (kind === 'sofa' || kind === 'armchair') {
-      addBox(group, w, h * 0.45, d, transform.x, y + h * 0.25, transform.z, tint);
-      addBox(group, w, h * 0.55, d * 0.24, transform.x, y + h * 0.68, transform.z - d * 0.38, tint, { roughness: 0.9 });
-      addBox(group, w * 0.12, h * 0.34, d, transform.x - w * 0.44, y + h * 0.55, transform.z, tint);
-      addBox(group, w * 0.12, h * 0.34, d, transform.x + w * 0.44, y + h * 0.55, transform.z, tint);
+      /* Спинка в локальных -Z: после поворота она у стены, заданной слотом. */
+      addBox(group, w, h * 0.45, d, 0, y + h * 0.25, 0, tint);
+      addBox(group, w, h * 0.55, d * 0.24, 0, y + h * 0.68, -d * 0.38, tint, { roughness: 0.9 });
+      addBox(group, w * 0.12, h * 0.34, d, -w * 0.44, y + h * 0.55, 0, tint);
+      addBox(group, w * 0.12, h * 0.34, d, w * 0.44, y + h * 0.55, 0, tint);
       return group;
     }
     if (kind === 'bed') {
-      addBox(group, w, h * 0.36, d, transform.x, y + h * 0.18, transform.z, dark);
-      addBox(group, w * 0.96, h * 0.22, d * 0.92, transform.x, y + h * 0.46, transform.z, light, { roughness: 0.95 });
-      addBox(group, w * 0.42, h * 0.1, d * 0.12, transform.x - w * 0.24, y + h * 0.62, transform.z - d * 0.36, '#ffffff');
-      addBox(group, w * 0.42, h * 0.1, d * 0.12, transform.x + w * 0.24, y + h * 0.62, transform.z - d * 0.36, '#ffffff');
+      addBox(group, w, h * 0.36, d, 0, y + h * 0.18, 0, dark);
+      addBox(group, w * 0.96, h * 0.22, d * 0.92, 0, y + h * 0.46, 0, light, { roughness: 0.95 });
+      addBox(group, w * 0.42, h * 0.1, d * 0.12, -w * 0.24, y + h * 0.62, -d * 0.36, '#ffffff');
+      addBox(group, w * 0.42, h * 0.1, d * 0.12, w * 0.24, y + h * 0.62, -d * 0.36, '#ffffff');
       return group;
     }
     if (kind === 'chair' || kind === 'stool' || kind === 'pouf') {
-      addBox(group, w, h * 0.16, d, transform.x, y + h * 0.82, transform.z, tint);
+      addBox(group, w, h * 0.16, d, 0, y + h * 0.82, 0, tint);
       if (kind !== 'pouf') {
-        addBox(group, w * 0.1, h * 0.68, d * 0.1, transform.x - w * 0.38, y + h * 0.42, transform.z - d * 0.34, dark);
-        addBox(group, w * 0.1, h * 0.68, d * 0.1, transform.x + w * 0.38, y + h * 0.42, transform.z - d * 0.34, dark);
-        addBox(group, w * 0.1, h * 0.68, d * 0.1, transform.x - w * 0.38, y + h * 0.42, transform.z + d * 0.34, dark);
-        addBox(group, w * 0.1, h * 0.68, d * 0.1, transform.x + w * 0.38, y + h * 0.42, transform.z + d * 0.34, dark);
+        addBox(group, w * 0.1, h * 0.68, d * 0.1, -w * 0.38, y + h * 0.42, -d * 0.34, dark);
+        addBox(group, w * 0.1, h * 0.68, d * 0.1, w * 0.38, y + h * 0.42, -d * 0.34, dark);
+        addBox(group, w * 0.1, h * 0.68, d * 0.1, -w * 0.38, y + h * 0.42, d * 0.34, dark);
+        addBox(group, w * 0.1, h * 0.68, d * 0.1, w * 0.38, y + h * 0.42, d * 0.34, dark);
       } else {
-        addCylinder(group, Math.min(w, d) * 0.42, Math.min(w, d) * 0.42, h, transform.x, y + h / 2, transform.z, tint);
+        addCylinder(group, Math.min(w, d) * 0.42, Math.min(w, d) * 0.42, h, 0, y + h / 2, 0, tint);
       }
       return group;
     }
     if (kind === 'lamp' || kind.indexOf('lamp-') === 0) {
-      var ceiling = kind === 'lamp-pendant' || kind === 'lamp-chandelier' || kind === 'lamp-ceiling' ||
-        ((slot.model3d && slot.model3d.mount) === 'ceiling');
       if (ceiling) {
-        addCylinder(group, Math.max(0.008, w * 0.02), Math.max(0.008, w * 0.02), Math.max(0.1, transform.specHeight - y - h),
-          transform.x, y + h + Math.max(0.1, transform.specHeight - y - h) / 2, transform.z, dark);
-        addCylinder(group, w * 0.42, w * 0.22, h * 0.7, transform.x, y + h * 0.35, transform.z, tint,
-          { roughness: 0.55 });
+        var cable = Math.max(0.05, transform.specHeight - (centerY + h / 2));
+        addCylinder(group, Math.max(0.008, w * 0.02), Math.max(0.008, w * 0.02), cable,
+          0, centerY + h / 2 + cable / 2, 0, dark);
+        addCylinder(group, w * 0.42, w * 0.22, h * 0.7, 0, centerY, 0, tint, { roughness: 0.55 });
       } else {
-        addCylinder(group, w * 0.08, w * 0.12, h * 0.62, transform.x, y + h * 0.31, transform.z, dark);
-        addCylinder(group, w * 0.42, w * 0.2, h * 0.38, transform.x, y + h * 0.8, transform.z, light, { roughness: 0.6 });
+        addCylinder(group, w * 0.08, w * 0.12, h * 0.62, 0, y + h * 0.31, 0, dark);
+        addCylinder(group, w * 0.42, w * 0.2, h * 0.38, 0, y + h * 0.8, 0, light, { roughness: 0.6 });
       }
       return group;
     }
     if (kind === 'vase' || kind === 'bowl' || kind === 'jug' || kind === 'dispenser' || kind === 'figure' || kind === 'basket' || kind === 'tray') {
-      addCylinder(group, w * 0.34, w * 0.42, h, transform.x, y + h / 2, transform.z, tint, { segments: 16, roughness: 0.55 });
+      addCylinder(group, w * 0.34, w * 0.42, h, 0, centerY, 0, tint, { segments: 16, roughness: 0.55 });
       return group;
     }
     if (kind === 'plant') {
-      addCylinder(group, w * 0.34, w * 0.28, h * 0.35, transform.x, y + h * 0.17, transform.z, dark);
-      addSphere(group, Math.min(w, d) * 0.44, transform.x, y + h * 0.68, transform.z, tint);
-      addSphere(group, Math.min(w, d) * 0.32, transform.x + w * 0.18, y + h * 0.86, transform.z - d * 0.1, palette[2]);
+      addCylinder(group, w * 0.34, w * 0.28, h * 0.35, 0, y + h * 0.17, 0, dark);
+      addSphere(group, Math.min(w, d) * 0.44, 0, y + h * 0.68, 0, tint);
+      addSphere(group, Math.min(w, d) * 0.32, w * 0.18, y + h * 0.86, -d * 0.1, palette[2]);
       return group;
     }
     if (kind === 'curtain') {
-      addBox(group, w, h, Math.max(0.02, d), transform.x, y + h / 2, transform.z, tint, { roughness: 1 });
+      addBox(group, w, h, Math.max(0.02, d), 0, centerY, 0, tint, { roughness: 1 });
       return group;
     }
     if (kind === 'table' || kind === 'desk' || kind === 'console' || kind === 'nightstand' || kind === 'dresser' || kind === 'shelf' || kind === 'wardrobe') {
-      addBox(group, w, h, d, transform.x, y + h / 2, transform.z, tint);
+      addBox(group, w, h, d, 0, centerY, 0, tint);
       if (kind === 'table' || kind === 'desk' || kind === 'console') {
         var legH = h * 0.72;
         [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (side) {
           addBox(group, Math.max(0.025, w * 0.05), legH, Math.max(0.025, d * 0.05),
-            transform.x + side[0] * w * 0.42, y + legH / 2, transform.z + side[1] * d * 0.4, dark);
+            side[0] * w * 0.42, y + legH / 2, side[1] * d * 0.4, dark);
         });
       } else {
         addBox(group, Math.max(0.015, w * 0.02), h * 0.86, Math.max(0.015, d * 0.9),
-          transform.x, y + h / 2, transform.z + d * 0.48, dark, { castShadow: false });
+          0, centerY, d * 0.48, dark, { castShadow: false });
       }
       return group;
     }
     if (kind === 'pillow' || kind === 'candle') {
-      addBox(group, w, h, d, transform.x, y + h / 2, transform.z, tint, { roughness: 0.95 });
+      addBox(group, w, h, d, 0, centerY, 0, tint, { roughness: 0.95 });
       return group;
     }
-    addBox(group, w, h, d, transform.x, y + h / 2, transform.z, tint);
+    addBox(group, w, h, d, 0, centerY, 0, tint);
     return group;
   }
 
@@ -369,7 +393,7 @@
     return {
       x: num(slot.x, 0), z: num(slot.z, 0), rot: num(slot.rot, 0),
       w: Math.max(0.02, w), d: Math.max(0.02, d), h: Math.max(0.02, h),
-      baseY: baseY, specHeight: H
+      baseY: baseY, centerY: ceiling, specHeight: H
     };
   }
 
@@ -401,7 +425,8 @@
     var center = new THREE.Vector3();
     box.getCenter(center);
     clone.position.x += transform.x - center.x;
-    clone.position.y += transform.baseY - box.min.y;
+    /* Навесный светильник центрируется по y, напольные предметы стоят на полу. */
+    clone.position.y += transform.baseY - (transform.centerY ? center.y : box.min.y);
     clone.position.z += transform.z - center.z;
     return clone;
   }
@@ -567,12 +592,15 @@
         var transform = slotTransform(slot, spec);
         var tint = tintOf(slot, index, palette);
         var holder = new THREE.Group();
-        var fallback = fallbackObject(slot, index, transform, tint, palette);
+        var fallback = fallbackObject(slot, index, transform, tint, palette, spec);
         holder.add(fallback);
         scene.add(holder);
         var record = { slot: slot, holder: holder, fallback: fallback, glb: null, url: '', entry: null };
         objects.push(record);
 
+        /* GLB отделки пола был бы маленьким лоскутом: покрытие рисуется
+         * полноразмерным слоем выше. */
+        if (floorFinish(slot)) return;
         var asset = (slot.model3d && slot.model3d.asset) || null;
         var url = asset && asset.status === 'ready' ? asset.url || '' : '';
         if (asset && asset.status === 'loading') glbStats.loading++;

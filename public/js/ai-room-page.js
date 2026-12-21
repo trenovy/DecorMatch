@@ -225,8 +225,8 @@
       slot.s = s;
       if (slot.wall === 'north') { slot.x = -L / 2 + s + along / 2; slot.z = -W / 2 + slot.d / 2; slot.rot = 0; }
       if (slot.wall === 'south') { slot.x = -L / 2 + s + along / 2; slot.z = W / 2 - slot.d / 2; slot.rot = Math.PI; }
-      if (slot.wall === 'west') { slot.x = -L / 2 + slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = Math.PI / 2; }
-      if (slot.wall === 'east') { slot.x = L / 2 - slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = -Math.PI / 2; }
+      if (slot.wall === 'west') { slot.x = -L / 2 + slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = -Math.PI / 2; }
+      if (slot.wall === 'east') { slot.x = L / 2 - slot.d / 2; slot.z = -W / 2 + s + along / 2; slot.rot = Math.PI / 2; }
       inside(slot);
     }
     function doorwayClear(slot) {
@@ -336,7 +336,20 @@
         fitSlotToProduct(slot, best);
       }
     });
-    return placeSlotsSafely(sceneSlots, roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0, width: 0.9 }, window: { enabled: false } });
+    var spec = roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0, width: 0.9 }, window: { enabled: false } };
+    /* Клиент использует тот же модуль расстановки, что и сервер: иначе
+     * упрощённый резервный solver возвращал наложение и поворачивал диван
+     * не к той стене. Seed берём из арт-дирекшна задачи — расстановка
+     * воспроизводима при повторном открытии проекта. */
+    if (window.RoomPlacement && window.RoomPlacement.placeScene) {
+      var result = window.RoomPlacement.placeScene(sceneSlots, spec, {
+        seed: String((artDirection && artDirection.seed) || '') + ':placement'
+      });
+      placeSlotsSafely.lastResult = result;
+      return result.slots || sceneSlots;
+    }
+    placeSlotsSafely.lastResult = null;
+    return placeSlotsSafely(sceneSlots, spec);
   }
 
   function loadProducts(art) {
@@ -645,22 +658,31 @@
     return loadProducts(art).then(function (products) {
       var assigned = assignProducts((art.layout || []).map(function (slot) { return Object.assign({}, slot); }), products);
       var placement = placeSlotsSafely.lastResult || { placed: assigned.filter(function(s){return !s._skip;}), unplaced: assigned.filter(function(s){return s._skip;}), validation: { ok: true, issues: [] } };
-      var unplaced = assigned.filter(function (slot) { return slot._skip && slot.product; });
+      var unplaced = assigned.filter(function (slot) {
+        return slot.product && ((slot._placement && slot._placement.ok === false) || slot._skip);
+      });
       // Все подобранные нейросетью/подбором объекты должны быть видны в 3D.
       // Конфликты не "впихиваются": solver размещает по ограничениям; если места нет,
       // объект остаётся в сцене в безопасной позиции и помечается в отчёте валидации.
       slots = assigned.filter(function (slot) { return slot.product; });
       var visible = slots.map(function (slot) { return slot.product; });
-      // Валидация по фактически отрисованным объектам.
+      // Валидация по фактически отрисованным объектам. Отказы размещения
+      // из placeScene уже добавлены в отчёт — сохраняем их и здесь.
       if (window.RoomPlacement && window.RoomPlacement.validateLayout) {
         var realValidation = window.RoomPlacement.validateLayout(slots, roomSpec);
-        placement.validation = {
-          ok: realValidation.ok && unplaced.length === 0,
-          issues: realValidation.issues || [],
-          count: realValidation.count,
-          unplacedCount: unplaced.length,
-          placedCount: slots.length - unplaced.length
-        };
+        var issues = (realValidation.issues || []).slice();
+        ((placement.validation && placement.validation.issues) || []).forEach(function (issue) {
+          var duplicate = issues.some(function (item) {
+            return item.type === issue.type && item.id === issue.id && item.kind === issue.kind &&
+              (item.with === issue.with || (!item.with && !issue.with));
+          });
+          if (!duplicate) issues.push(issue);
+        });
+        realValidation.issues = issues;
+        realValidation.ok = realValidation.ok && unplaced.length === 0;
+        realValidation.unplacedCount = unplaced.length;
+        realValidation.placedCount = slots.length - unplaced.length;
+        placement.validation = realValidation;
       }
       var seen = Object.create(null);
       visible = visible.filter(function (product) {
@@ -821,7 +843,8 @@
       return window.apiPost('/api/scene/jobs', {
         description: description,
         roomSpec: roomSpec,
-        roomType: roomType.value
+        roomType: roomType.value,
+        seed: briefData.artDirection && briefData.artDirection.seed
       });
     }).then(function (jobData) {
       currentJob = jobData;
