@@ -384,7 +384,7 @@
       });
     }
 
-    function addWallPanel(slot, color, image, alpha, opts) {
+    function addWallPanel(slot, color, alpha, opts) {
       opts = opts || {};
       var panelWidth = slot.width || slot.w || 0.9;
       var panelHeight = slot.height || slot.h || 0.7;
@@ -394,7 +394,7 @@
           frontColor: color, alpha: alpha == null ? 1 : alpha,
           stroke: opts.stroke || '#7a5337'
         });
-      /* Рамка/паспарту вместо фотографии: рельеф читается под любым углом. */
+      /* Рамка и объёмная панель вместо фотографии. */
       var inset = rgba(color, 1, 0.72);
       var front = result.front;
       [[0, 1], [1, 2], [2, 3], [3, 0]].forEach(function (edge) {
@@ -479,7 +479,7 @@
       }
     }
 
-    function addRug(slot, image, color) {
+    function addRug(slot, color) {
       var thickness = Math.max(0.018, slot.h || 0.025);
       boxFaces(slot, slot.w, slot.d, thickness, 0.006, color, {
         topColor: rgba(color, 1, 1.08), alpha: 0.96,
@@ -490,12 +490,12 @@
         rgba(color, 1, 1.18), { alpha: 0.2, stroke: 'rgba(255,255,255,.2)' });
     }
 
-    function addSofa(slot, image, color) {
+    function addSofa(slot, color) {
       var seatH = Math.max(0.35, slot.h * 0.48);
       var backH = slot.h;
       var armW = Math.min(0.18, slot.w * 0.12);
       var backD = Math.min(0.28, slot.d * 0.28);
-      boxFaces(slot, slot.w, slot.d, seatH, 0, color, { frontImage: image, topImage: null });
+      boxFaces(slot, slot.w, slot.d, seatH, 0, color, { frontColor: rgba(color, 1, 1.04) });
       // back
       var backSlot = Object.assign({}, slot, { x: slot.x, z: slot.z });
       var backCenter = rotatedCorner(slot, 0, -slot.d / 2 + backD / 2, 0);
@@ -512,14 +512,14 @@
       });
     }
 
-    function addBed(slot, image, color) {
+    function addBed(slot, color) {
       var baseH = Math.max(0.22, slot.h * 0.45);
       var headH = Math.max(baseH + 0.45, slot.h + 0.5);
       boxFaces(slot, slot.w, slot.d, baseH, 0, '#6b5848', {});
-      boxFaces(slot, slot.w * 0.96, slot.d * 0.96, 0.12, baseH, '#f0e8de', { topImage: null, stroke: 'rgba(70,50,35,.08)' });
+      boxFaces(slot, slot.w * 0.96, slot.d * 0.96, 0.12, baseH, '#f0e8de', { topColor: '#f7f3ee', stroke: 'rgba(70,50,35,.08)' });
       // headboard
       var headCenter = rotatedCorner(slot, 0, -slot.d / 2 + 0.06, 0);
-      boxFaces({ x: headCenter.x, z: headCenter.z, rot: slot.rot }, slot.w, 0.12, headH, 0, color, { frontImage: image });
+      boxFaces({ x: headCenter.x, z: headCenter.z, rot: slot.rot }, slot.w, 0.12, headH, 0, color, { frontColor: rgba(color, 1, 1.06) });
       // pillows
       [-1, 1].forEach(function (side) {
         var p = rotatedCorner(slot, side * slot.w * 0.2, -slot.d * 0.25, 0);
@@ -530,10 +530,10 @@
       boxFaces({ x: b.x, z: b.z, rot: slot.rot }, slot.w * 0.82, slot.d * 0.45, 0.05, baseH + 0.12, accent, { alpha: 0.88 });
     }
 
-    function addTable(slot, image, color) {
+    function addTable(slot, color) {
       var topH = 0.05;
       var legH = Math.max(0.3, slot.h - topH);
-      boxFaces(slot, slot.w, slot.d, topH, legH, color, { topImage: image, frontImage: null });
+      boxFaces(slot, slot.w, slot.d, topH, legH, color, { topColor: rgba(color, 1, 1.08) });
       var dx = slot.w / 2 - 0.07;
       var dz = slot.d / 2 - 0.07;
       [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(function (s) {
@@ -542,9 +542,9 @@
       });
     }
 
-    function addChair(slot, image, color) {
+    function addChair(slot, color) {
       var seatH = Math.max(0.42, slot.h * 0.48);
-      boxFaces(slot, slot.w, slot.d, 0.06, seatH, color, { topImage: image });
+      boxFaces(slot, slot.w, slot.d, 0.06, seatH, color, { topColor: rgba(color, 1, 1.08) });
       var backCenter = rotatedCorner(slot, 0, -slot.d / 2 + 0.05, 0);
       boxFaces({ x: backCenter.x, z: backCenter.z, rot: slot.rot }, slot.w, 0.08, slot.h, 0, color, { faceColor: rgba(color,1,0.92) });
       var dx = slot.w / 2 - 0.05;
@@ -555,8 +555,8 @@
       });
     }
 
-    function addWardrobe(slot, image, color) {
-      boxFaces(slot, slot.w, slot.d, slot.h, 0, color, { frontImage: image });
+    function addWardrobe(slot, color) {
+      boxFaces(slot, slot.w, slot.d, slot.h, 0, color, { frontColor: rgba(color, 1, 1.04) });
       var handleX = slot.w * 0.08;
       [-handleX, handleX].forEach(function (offset) {
         var p = rotatedCorner(slot, offset, slot.d / 2 + 0.01, 0);
@@ -565,7 +565,7 @@
       addLine(rotatedCorner(slot, 0, slot.d / 2 + 0.01, slot.h * 0.05), rotatedCorner(slot, 0, slot.d / 2 + 0.01, slot.h * 0.95), 'rgba(50,40,30,.25)', 1, 0.8);
     }
 
-    function addLamp(slot, image, color) {
+    function addLamp(slot, color) {
       var baseH = 0.04;
       var poleH = Math.max(0.2, slot.h - 0.28);
       var shadeH = Math.max(0.18, slot.h - baseH - poleH);
@@ -575,7 +575,7 @@
       addGlow({ x: slot.x, y: slot.h + 0.05, z: slot.z }, '#ffe8b0', Math.max(24, canvas.width * 0.04));
     }
 
-    function addVase(slot, image, color) {
+    function addVase(slot, color) {
       var r = Math.max(0.08, slot.w * 0.35);
       addCylinder(slot, r * 0.85, 0, slot.h * 0.18, rgba(color, 1, 0.85), 12, {});
       addCylinder(slot, r, slot.h * 0.18, slot.h * 0.62, color, 14, { topColor: rgba(color, 1, 0.92), alpha: 0.96 });
@@ -594,7 +594,7 @@
       /* Габариты и цвет задаются model3d; фото карточки в 3D не выводятся. */
     }
 
-    function addPlant(slot, image, color) {
+    function addPlant(slot, color) {
       var potH = Math.max(0.18, slot.h * 0.28);
       var r = Math.max(0.12, slot.w * 0.36);
       addCylinder(slot, r * 0.82, 0, potH * 0.25, '#8a644f', 12, {});
@@ -618,9 +618,9 @@
       return { x: 0, y: height || 0, z: 0 };
     }
 
-    function addWallSample(slot, image, color) {
+    function addWallSample(slot, color) {
       var material = String((slot.model3d && slot.model3d.material) || '');
-      var result = addWallPanel(slot, color, null, 0.98, {
+      var result = addWallPanel(slot, color, 0.98, {
         frameColor: rgba(color, 1, 0.82), depth: 0.055,
         stroke: 'rgba(60,45,30,.24)'
       });
@@ -634,7 +634,7 @@
       addLabel(labelPoint(slot, (slot.y || 1.3) + (slot.height || slot.h || 1) / 2 + 0.12), slot.label || slot.product && slot.product.name);
     }
 
-    function addFloorSample(slot, image, color) {
+    function addFloorSample(slot, color) {
       var thickness = Math.max(0.02, slot.h || 0.02);
       boxFaces(slot, slot.w, slot.d, thickness, 0.008, color, {
         topColor: rgba(color, 1, 1.06), alpha: 0.98,
@@ -650,7 +650,7 @@
       addLabel(labelPoint(slot, 0.18), slot.label || slot.product && slot.product.name);
     }
 
-    function addWallDisc(slot, radius, color, image) {
+    function addWallDisc(slot, radius, color) {
       var wall = slot.wall || 'north';
       var center = clamp(Number(slot.s) || wallLength(wall) / 2, radius, wallLength(wall) - radius);
       var y = clamp(slot.y || 1.7, radius, Math.max(radius + 0.06, spec.height - radius - 0.05));
@@ -679,18 +679,18 @@
       addLabel(labelPoint(slot, y + radius + 0.1), slot.label || slot.product && slot.product.name);
     }
 
-    function addPouf(slot, image, color) {
+    function addPouf(slot, color) {
       var h = slot.h || 0.46;
       addCylinder(slot, Math.max(0.12, slot.w * 0.45), 0, h, color, 16, {
-        topColor: rgba(color, 1, 1.12), topImage: image
+        topColor: rgba(color, 1, 1.12)
       });
       addCylinder(slot, Math.max(0.12, slot.w * 0.45), h * 0.44, 0.025, rgba(color, 1, 0.78), 16, {});
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addDresser(slot, image, color, drawers) {
+    function addDresser(slot, color, drawers) {
       var h = slot.h || 0.85;
-      boxFaces(slot, slot.w, slot.d, h, 0, color, { frontImage: image });
+      boxFaces(slot, slot.w, slot.d, h, 0, color, { frontColor: rgba(color, 1, 1.05) });
       var count = drawers || 3;
       for (var i = 1; i < count; i++) {
         var y = h * i / count;
@@ -700,21 +700,21 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addNightstand(slot, image, color) {
-      addDresser(slot, image, color, 2);
+    function addNightstand(slot, color) {
+      addDresser(slot, color, 2);
     }
 
-    function addDesk(slot, image, color) {
-      addTable(slot, image, color);
+    function addDesk(slot, color) {
+      addTable(slot, color);
       var back = rotatedCorner(slot, 0, -slot.d / 2 + 0.04, 0);
       boxFaces({ x: back.x, z: back.z, rot: slot.rot }, slot.w * 0.86, 0.04,
         Math.max(0.18, (slot.h || 0.75) * 0.35), 0.08, rgba(color, 1, 0.9), {});
       addLabel(labelPoint(slot, (slot.h || 0.75) + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addConsole(slot, image, color) {
+    function addConsole(slot, color) {
       var h = slot.h || 0.8;
-      boxFaces(slot, slot.w, slot.d, 0.05, h - 0.05, color, { topImage: image });
+      boxFaces(slot, slot.w, slot.d, 0.05, h - 0.05, color, { topColor: rgba(color, 1, 1.08) });
       boxFaces(slot, slot.w * 0.9, slot.d * 0.75, 0.035, h * 0.42, rgba(color, 1, 0.9), {});
       [-1, 1].forEach(function (side) {
         var p = rotatedCorner(slot, side * (slot.w / 2 - 0.05), 0, 0);
@@ -723,9 +723,9 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addShelf(slot, image, color) {
+    function addShelf(slot, color) {
       var y = slot.y || 1.6;
-      boxFaces(slot, slot.w, slot.d, slot.h || 0.06, y, color, { topImage: image });
+      boxFaces(slot, slot.w, slot.d, slot.h || 0.06, y, color, { topColor: rgba(color, 1, 1.08) });
       [-1, 1].forEach(function (side) {
         var p = rotatedCorner(slot, side * (slot.w / 2 - 0.08), 0, 0);
         addLine({ x: p.x, y: y - 0.16, z: p.z }, { x: p.x, y: y, z: p.z }, '#8a7460', 2, 0.8);
@@ -733,26 +733,26 @@
       addLabel(labelPoint(slot, y + 0.22), slot.label || slot.product && slot.product.name);
     }
 
-    function addPillow(slot, image, color) {
+    function addPillow(slot, color) {
       var h = slot.h || 0.16;
-      boxFaces(slot, slot.w, slot.d, h, 0.02, color, { topImage: image, alpha: 0.96 });
+      boxFaces(slot, slot.w, slot.d, h, 0.02, color, { topColor: rgba(color, 1, 1.08), alpha: 0.96 });
       addLine(rotatedCorner(slot, -slot.w / 2 + 0.03, 0, h + 0.023),
         rotatedCorner(slot, slot.w / 2 - 0.03, 0, h + 0.023), 'rgba(255,255,255,.55)', 1, 0.8);
       addLabel(labelPoint(slot, h + 0.18), slot.label || slot.product && slot.product.name);
     }
 
-    function addThrow(slot, image, color) {
+    function addThrow(slot, color) {
       var layers = 3;
       for (var i = 0; i < layers; i++) {
         var p = rotatedCorner(slot, i * 0.02, i * 0.015, 0);
         boxFaces({ x: p.x, z: p.z, rot: slot.rot }, slot.w * (1 - i * 0.04), slot.d * (1 - i * 0.04),
           0.045, 0.015 + i * 0.045, i === layers - 1 ? color : rgba(color, 1, 0.9 - i * 0.08),
-          i === layers - 1 ? { topImage: image } : {});
+          i === layers - 1 ? { topColor: rgba(color, 1, 1.08) } : {});
       }
       addLabel(labelPoint(slot, 0.25), slot.label || slot.product && slot.product.name);
     }
 
-    function addCurtain(slot, image, color) {
+    function addCurtain(slot, color) {
       var wall = slot.wall || 'north';
       var length = wallLength(wall);
       var center = clamp(Number(slot.s) || length / 2, 0.2, length - 0.2);
@@ -775,7 +775,7 @@
       addLabel(labelPoint(slot, top + 0.1), slot.label || slot.product && slot.product.name);
     }
 
-    function addBowl(slot, image, color) {
+    function addBowl(slot, color) {
       var h = slot.h || 0.1;
       var r = Math.max(0.06, slot.w / 2);
       addCylinder(slot, r, 0, h * 0.7, color, 16, { topColor: rgba(color, 1, 0.82) });
@@ -783,7 +783,7 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addBasket(slot, image, color) {
+    function addBasket(slot, color) {
       var h = slot.h || 0.25;
       var r = Math.max(0.08, slot.w / 2);
       addCylinder(slot, r * 0.82, 0, h * 0.22, rgba(color, 1, 0.8), 14, {});
@@ -795,7 +795,7 @@
       addLabel(labelPoint(slot, h + 0.22), slot.label || slot.product && slot.product.name);
     }
 
-    function addJug(slot, image, color) {
+    function addJug(slot, color) {
       var h = slot.h || 0.25;
       var r = Math.max(0.06, slot.w * 0.38);
       addCylinder(slot, r * 0.78, 0, h * 0.2, rgba(color, 1, 0.85), 14, {});
@@ -806,9 +806,9 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addTray(slot, image, color) {
+    function addTray(slot, color) {
       var h = slot.h || 0.04;
-      boxFaces(slot, slot.w, slot.d, h, 0, color, { topImage: image });
+      boxFaces(slot, slot.w, slot.d, h, 0, color, { topColor: rgba(color, 1, 1.08) });
       [-1, 1].forEach(function (side) {
         addLine(rotatedCorner(slot, -slot.w / 2, side * slot.d / 2, h + 0.01),
           rotatedCorner(slot, slot.w / 2, side * slot.d / 2, h + 0.01), rgba(color, 1, 0.7), 2, 0.85);
@@ -816,7 +816,7 @@
       addLabel(labelPoint(slot, h + 0.15), slot.label || slot.product && slot.product.name);
     }
 
-    function addCandle(slot, image, color) {
+    function addCandle(slot, color) {
       var h = slot.h || 0.25;
       var offsets = [-0.06, 0.02, 0.08];
       offsets.forEach(function (offset, index) {
@@ -828,7 +828,7 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addFigure(slot, image, color) {
+    function addFigure(slot, color) {
       var h = slot.h || 0.2;
       var r = Math.max(0.04, slot.w * 0.42);
       var top = { x: slot.x, y: h * 1.05, z: slot.z };
@@ -851,7 +851,7 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addDispenser(slot, image, color) {
+    function addDispenser(slot, color) {
       var h = slot.h || 0.2;
       var r = Math.max(0.035, slot.w * 0.4);
       addCylinder(slot, r, 0, h * 0.82, color, 12, { topColor: rgba(color, 1, 0.78) });
@@ -861,7 +861,7 @@
       addLabel(labelPoint(slot, h + 0.16), slot.label || slot.product && slot.product.name);
     }
 
-    function addCeilingLamp(slot, image, color, subKind) {
+    function addCeilingLamp(slot, color, subKind) {
       var h = slot.h || (subKind === 'chandelier' ? 0.5 : 0.28);
       var y = slot.y || (spec.height - 0.35);
       var r = Math.max(0.12, slot.w * 0.4);
@@ -881,62 +881,62 @@
       addLabel(labelPoint(slot, y + h + 0.12), slot.label || slot.product && slot.product.name);
     }
 
-    function addLampVariant(slot, image, color) {
+    function addLampVariant(slot, color) {
       var subKind = (slot.model3d && slot.model3d.subKind) || '';
       if (subKind === 'pendant' || subKind === 'chandelier' || subKind === 'ceiling' ||
           (slot.model3d && slot.model3d.mount === 'ceiling')) {
-        addCeilingLamp(slot, image, color, subKind);
+        addCeilingLamp(slot, color, subKind);
       } else {
-        addLamp(slot, image, color);
+        addLamp(slot, color);
         addLabel(labelPoint(slot, (slot.h || 0.5) + 0.16), slot.label || slot.product && slot.product.name);
       }
     }
 
-    function addObject(slot, image, color) {
+    function addObject(slot, color) {
       var model = slot.model3d || {};
       var kind = model.kind || slot.kind;
       switch (kind) {
-        case 'rug': addRug(slot, image, color); addLabel(labelPoint(slot, 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'surface-floor': addFloorSample(slot, image, color); break;
-        case 'surface-wall': addWallSample(slot, image, color); break;
-        case 'sofa': addSofa(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.8) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'bed': addBed(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.6) + 0.18), slot.label || slot.product && slot.product.name); break;
-        case 'table': addTable(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.75) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'desk': addDesk(slot, image, color); break;
-        case 'armchair': addSofa(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'chair': addChair(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'stool': addChair(slot, image, color); break;
-        case 'pouf': addPouf(slot, image, color); break;
-        case 'wardrobe': addWardrobe(slot, image, color); addLabel(labelPoint(slot, (slot.h || 2) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'dresser': addDresser(slot, image, color, 4); break;
-        case 'nightstand': addNightstand(slot, image, color); break;
-        case 'console': addConsole(slot, image, color); break;
-        case 'shelf': addShelf(slot, image, color); break;
-        case 'clock': addWallDisc(slot, Math.max(0.12, (slot.width || slot.w || 0.4) / 2), color, image); break;
-        case 'artwork': addWallPanel(slot, color, image); addLabel(labelPoint(slot, (slot.y || 1.6) + 0.45), slot.label || slot.product && slot.product.name); break;
-        case 'mirror': addWallPanel(slot, color, image, 1, { stroke: '#c5a059', imageMode: 'cover' }); addLabel(labelPoint(slot, (slot.y || 1.5) + 0.45), slot.label || slot.product && slot.product.name); break;
-        case 'frame': addWallPanel(slot, color, image); break;
-        case 'curtain': addCurtain(slot, image, color); break;
+        case 'rug': addRug(slot, color); addLabel(labelPoint(slot, 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'surface-floor': addFloorSample(slot, color); break;
+        case 'surface-wall': addWallSample(slot, color); break;
+        case 'sofa': addSofa(slot, color); addLabel(labelPoint(slot, (slot.h || 0.8) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'bed': addBed(slot, color); addLabel(labelPoint(slot, (slot.h || 0.6) + 0.18), slot.label || slot.product && slot.product.name); break;
+        case 'table': addTable(slot, color); addLabel(labelPoint(slot, (slot.h || 0.75) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'desk': addDesk(slot, color); break;
+        case 'armchair': addSofa(slot, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'chair': addChair(slot, color); addLabel(labelPoint(slot, (slot.h || 0.9) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'stool': addChair(slot, color); break;
+        case 'pouf': addPouf(slot, color); break;
+        case 'wardrobe': addWardrobe(slot, color); addLabel(labelPoint(slot, (slot.h || 2) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'dresser': addDresser(slot, color, 4); break;
+        case 'nightstand': addNightstand(slot, color); break;
+        case 'console': addConsole(slot, color); break;
+        case 'shelf': addShelf(slot, color); break;
+        case 'clock': addWallDisc(slot, Math.max(0.12, (slot.width || slot.w || 0.4) / 2), color); break;
+        case 'artwork': addWallPanel(slot, color); addLabel(labelPoint(slot, (slot.y || 1.6) + 0.45), slot.label || slot.product && slot.product.name); break;
+        case 'mirror': addWallPanel(slot, color, 1, { stroke: '#c5a059', frontColor: rgba(color, 1, 1.3) }); addLabel(labelPoint(slot, (slot.y || 1.5) + 0.45), slot.label || slot.product && slot.product.name); break;
+        case 'frame': addWallPanel(slot, color); break;
+        case 'curtain': addCurtain(slot, color); break;
         case 'lamp-table':
         case 'lamp-floor':
         case 'lamp-pendant':
         case 'lamp-chandelier':
         case 'lamp-ceiling':
-          addLampVariant(slot, image, color); break;
-        case 'lamp': addLamp(slot, image, color); break;
-        case 'vase': addVase(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.3) + 0.16), slot.label || slot.product && slot.product.name); break;
-        case 'bowl': addBowl(slot, image, color); break;
-        case 'basket': addBasket(slot, image, color); break;
-        case 'jug': addJug(slot, image, color); break;
-        case 'tray': addTray(slot, image, color); break;
-        case 'candle': addCandle(slot, image, color); break;
-        case 'figure': addFigure(slot, image, color); break;
-        case 'dispenser': addDispenser(slot, image, color); break;
-        case 'pillow': addPillow(slot, image, color); break;
-        case 'throw': addThrow(slot, image, color); break;
-        case 'plant': addPlant(slot, image, color); addLabel(labelPoint(slot, (slot.h || 0.8) + 0.16), slot.label || slot.product && slot.product.name); break;
+          addLampVariant(slot, color); break;
+        case 'lamp': addLamp(slot, color); break;
+        case 'vase': addVase(slot, color); addLabel(labelPoint(slot, (slot.h || 0.3) + 0.16), slot.label || slot.product && slot.product.name); break;
+        case 'bowl': addBowl(slot, color); break;
+        case 'basket': addBasket(slot, color); break;
+        case 'jug': addJug(slot, color); break;
+        case 'tray': addTray(slot, color); break;
+        case 'candle': addCandle(slot, color); break;
+        case 'figure': addFigure(slot, color); break;
+        case 'dispenser': addDispenser(slot, color); break;
+        case 'pillow': addPillow(slot, color); break;
+        case 'throw': addThrow(slot, color); break;
+        case 'plant': addPlant(slot, color); addLabel(labelPoint(slot, (slot.h || 0.8) + 0.16), slot.label || slot.product && slot.product.name); break;
         default:
-          boxFaces(slot, slot.w, slot.d, slot.h, 0, color, { frontImage: image });
+          boxFaces(slot, slot.w, slot.d, slot.h, 0, color, { frontColor: rgba(color, 1, 1.08) });
           addLabel(labelPoint(slot, (slot.h || 0.4) + 0.16), slot.label || slot.product && slot.product.name);
       }
     }
@@ -956,40 +956,11 @@
         addWall(wall);
       });
 
-      var texturedKinds = ['surface-wall', 'surface-floor', 'rug', 'artwork', 'mirror',
-        'clock', 'frame', 'curtain', 'sofa', 'bed', 'table', 'desk', 'wardrobe',
-        'dresser', 'nightstand', 'console', 'shelf', 'pillow', 'throw'];
       slots.forEach(function (slot, index) {
         var product = slot.product || null;
-        var image = product ? images[product.id] : null;
         var color = slot.color || product && product.color || palette[(index + 1) % palette.length];
-        var kind = (slot.model3d && slot.model3d.kind) || slot.kind;
-        addObject(slot, image, color);
-        if (state.showroom && image && texturedKinds.indexOf(kind) < 0) {
-          var point = labelPoint(slot, (slot.h || 0.4) + 0.34);
-          addImageCard(point, image, color, 0.3);
-        }
+        addObject(slot, color);
       });
-    }
-
-    function drawImagePolygon(primitive) {
-      var image = primitive.image;
-      if (!image || !image.naturalWidth) return false;
-      var xs = primitive.points.map(function (p) { return p.x; });
-      var ys = primitive.points.map(function (p) { return p.y; });
-      var left = Math.min.apply(null, xs);
-      var right = Math.max.apply(null, xs);
-      var top = Math.min.apply(null, ys);
-      var bottom = Math.max.apply(null, ys);
-      var ratio = image.naturalWidth / image.naturalHeight;
-      var bw = right - left;
-      var bh = bottom - top;
-      var cover = primitive.imageMode === 'cover';
-      var width = bw;
-      var height = width / ratio;
-      if (cover ? height < bh : height > bh) { height = bh; width = height * ratio; }
-      ctx.drawImage(image, left + (bw - width) / 2, top + (bh - height) / 2, width, height);
-      return true;
     }
 
     function draw() {
@@ -1027,10 +998,6 @@
           ctx.closePath();
           ctx.fillStyle = rgba(primitive.color, 1, primitive.shade || 1);
           ctx.fill();
-          ctx.save();
-          ctx.clip();
-          drawImagePolygon(primitive);
-          ctx.restore();
           if (primitive.stroke) {
             ctx.strokeStyle = primitive.stroke;
             ctx.lineWidth = 1;
