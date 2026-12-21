@@ -23,6 +23,250 @@
     east: { x: 1, y: 0, z: 0 }
   };
 
+  /* Lux3D-ассеты: минимальный GLB-парсер для software-рендерера.
+   * Файлы выдаёт server.js из кэша; фотографии карточек в сцену не попадают. */
+  var GLB_CACHE = Object.create(null);
+  var GLB_MAX_TRIANGLES = 2500;
+
+  function glbClamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+
+  function decodeUtf8(bytes) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+    var text = '';
+    for (var i = 0; i < bytes.length; i += 8192) {
+      text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    }
+    return decodeURIComponent(escape(text));
+  }
+
+  function readAccessor(view, gltf, binOffset, accessorIndex) {
+    var accessor = gltf.accessors && gltf.accessors[accessorIndex];
+    if (!accessor) return null;
+    var components = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[accessor.type] || 1;
+    var componentBytes = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[accessor.componentType];
+    if (!componentBytes) return null;
+    var bufferView = gltf.bufferViews && gltf.bufferViews[accessor.bufferView];
+    if (!bufferView) return null;
+    var stride = bufferView.byteStride || componentBytes * components;
+    if (stride < componentBytes * components) return null;
+    var base = binOffset + (bufferView.byteOffset || 0) + (accessor.byteOffset || 0);
+    var count = Number(accessor.count) || 0;
+    if (!count || count > 500000) return null;
+    var result = new Float32Array(count * components);
+    for (var i = 0; i < count; i++) {
+      for (var c = 0; c < components; c++) {
+        var pos = base + i * stride + c * componentBytes;
+        if (pos < 0 || pos + componentBytes > view.byteLength) return null;
+        var value = 0;
+        if (accessor.componentType === 5120) value = view.getInt8(pos);
+        else if (accessor.componentType === 5121) value = view.getUint8(pos);
+        else if (accessor.componentType === 5122) value = view.getInt16(pos, true);
+        else if (accessor.componentType === 5123) value = view.getUint16(pos, true);
+        else if (accessor.componentType === 5125) value = view.getUint32(pos, true);
+        else value = view.getFloat32(pos, true);
+        if (accessor.normalized) {
+          if (accessor.componentType === 5121) value /= 255;
+          else if (accessor.componentType === 5123) value /= 65535;
+          else if (accessor.componentType === 5120) value = Math.max(value / 127, -1);
+          else if (accessor.componentType === 5122) value = Math.max(value / 32767, -1);
+        }
+        result[i * components + c] = value;
+      }
+    }
+    return result;
+  }
+
+  function mat4Identity() {
+    return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  }
+
+  function mat4Multiply(a, b) {
+    var out = new Float32Array(16);
+    for (var column = 0; column < 4; column++) {
+      for (var row = 0; row < 4; row++) {
+        out[column * 4 + row] =
+          a[row] * b[column * 4] +
+          a[4 + row] * b[column * 4 + 1] +
+          a[8 + row] * b[column * 4 + 2] +
+          a[12 + row] * b[column * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function mat4FromNode(node) {
+    if (node.matrix && node.matrix.length === 16) return new Float32Array(node.matrix);
+    var t = node.translation || [0, 0, 0];
+    var s = node.scale || [1, 1, 1];
+    var r = node.rotation || [0, 0, 0, 1];
+    var x = r[0], y = r[1], z = r[2], w = r[3];
+    var x2 = x + x, y2 = y + y, z2 = z + z;
+    var xx = x * x2, xy = x * y2, xz = x * z2;
+    var yy = y * y2, yz = y * z2, zz = z * z2;
+    var wx = w * x2, wy = w * y2, wz = w * z2;
+    return new Float32Array([
+      (1 - (yy + zz)) * s[0], (xy + wz) * s[0], (xz - wy) * s[0], 0,
+      (xy - wz) * s[1], (1 - (xx + zz)) * s[1], (yz + wx) * s[1], 0,
+      (xz + wy) * s[2], (yz - wx) * s[2], (1 - (xx + yy)) * s[2], 0,
+      t[0], t[1], t[2], 1
+    ]);
+  }
+
+  function transformPoint(matrix, x, y, z) {
+    return {
+      x: matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+      y: matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+      z: matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14]
+    };
+  }
+
+  function glbHex(value) {
+    var n = Math.round(glbClamp(Number(value) || 0, 0, 1) * 255);
+    return (n < 16 ? '0' : '') + n.toString(16);
+  }
+
+  function glbMaterialColor(gltf, primitive, fallback) {
+    var material = gltf.materials && gltf.materials[primitive.material];
+    var factor = material && material.pbrMetallicRoughness && material.pbrMetallicRoughness.baseColorFactor;
+    if (!factor && material && material.diffuse && material.diffuse.length >= 3) {
+      factor = [material.diffuse[0], material.diffuse[1], material.diffuse[2], 1];
+    }
+    if (!factor || factor.length < 3) return { color: fallback || '#d8c9b2', alpha: 1 };
+    return {
+      color: '#' + glbHex(factor[0]) + glbHex(factor[1]) + glbHex(factor[2]),
+      alpha: factor.length > 3 ? glbClamp(Number(factor[3]) || 1, 0.05, 1) : 1
+    };
+  }
+
+  function parseGlb(buffer) {
+    if (!buffer || buffer.byteLength < 20) throw new Error('GLB пуст');
+    var view = new DataView(buffer);
+    if (view.getUint32(0, true) !== 0x46546c67) throw new Error('Не GLB');
+    var total = Math.min(view.getUint32(8, true), buffer.byteLength);
+    var offset = 12;
+    var json = null;
+    var binOffset = 0;
+    while (offset + 8 <= total) {
+      var length = view.getUint32(offset, true);
+      var type = view.getUint32(offset + 4, true);
+      var start = offset + 8;
+      if (start + length > total) break;
+      if (type === 0x4e4f534a) {
+        json = JSON.parse(decodeUtf8(new Uint8Array(buffer, start, length)));
+      } else if (type === 0x004e4942) {
+        binOffset = start;
+      }
+      offset = start + length;
+    }
+    if (!json || !binOffset) throw new Error('В GLB нет JSON или геометрии');
+
+    var min = { x: Infinity, y: Infinity, z: Infinity };
+    var max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    var positions = [];
+    var colors = [];
+    var alphas = [];
+
+    function addTriangle(points, color, alpha) {
+      var ab = { x: points[1].x - points[0].x, y: points[1].y - points[0].y, z: points[1].z - points[0].z };
+      var ac = { x: points[2].x - points[0].x, y: points[2].y - points[0].y, z: points[2].z - points[0].z };
+      var nx = ab.y * ac.z - ab.z * ac.y;
+      var ny = ab.z * ac.x - ab.x * ac.z;
+      var nz = ab.x * ac.y - ab.y * ac.x;
+      if (nx * nx + ny * ny + nz * nz < 1e-12) return;
+      points.forEach(function (point) {
+        positions.push(point.x, point.y, point.z);
+        min.x = Math.min(min.x, point.x); max.x = Math.max(max.x, point.x);
+        min.y = Math.min(min.y, point.y); max.y = Math.max(max.y, point.y);
+        min.z = Math.min(min.z, point.z); max.z = Math.max(max.z, point.z);
+      });
+      colors.push(color);
+      alphas.push(alpha);
+    }
+
+    function visit(nodeIndex, parentMatrix) {
+      var node = json.nodes && json.nodes[nodeIndex];
+      if (!node) return;
+      var matrix = mat4Multiply(parentMatrix, mat4FromNode(node));
+      var mesh = node.mesh != null && json.meshes && json.meshes[node.mesh];
+      if (mesh && mesh.primitives) {
+        mesh.primitives.forEach(function (primitive) {
+          if (primitive.mode != null && primitive.mode !== 4) return;
+          var positionAttr = primitive.attributes && primitive.attributes.POSITION;
+          var raw = readAccessor(view, json, binOffset, positionAttr);
+          if (!raw || raw.length < 9) return;
+          var indices = primitive.indices != null ? readAccessor(view, json, binOffset, primitive.indices) : null;
+          var total = indices ? Math.floor(indices.length / 3) : Math.floor(raw.length / 9);
+          var step = total > GLB_MAX_TRIANGLES ? Math.ceil(total / GLB_MAX_TRIANGLES) : 1;
+          var material = glbMaterialColor(json, primitive, '#d8c9b2');
+          function vertex(slot) {
+            var i = indices ? Math.floor(indices[slot]) : slot;
+            if (i * 3 + 2 >= raw.length) return null;
+            return transformPoint(matrix, raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]);
+          }
+          for (var triangle = 0; triangle < total; triangle += step) {
+            var a = vertex(triangle * 3);
+            var b = vertex(triangle * 3 + 1);
+            var c = vertex(triangle * 3 + 2);
+            if (a && b && c) addTriangle([a, b, c], material.color, material.alpha);
+          }
+        });
+      }
+      (node.children || []).forEach(function (child) { visit(child, matrix); });
+    }
+
+    var scene = json.scenes && json.scenes[json.scene || 0];
+    var roots = scene && scene.nodes ? scene.nodes : Object.keys(json.nodes || []).map(Number);
+    roots.forEach(function (index) { visit(index, mat4Identity()); });
+    if (!positions.length) throw new Error('В GLB нет triangles');
+    return {
+      vertices: new Float32Array(positions),
+      colors: colors,
+      alphas: alphas,
+      bounds: { min: min, max: max },
+      triangles: colors.length
+    };
+  }
+
+  function loadGlb(url) {
+    if (!url) return null;
+    if (GLB_CACHE[url]) return GLB_CACHE[url];
+    var entry = { status: 'loading', data: null, error: '' };
+    GLB_CACHE[url] = entry;
+    if (typeof XMLHttpRequest === 'undefined') {
+      entry.status = 'error';
+      entry.error = 'XMLHttpRequest недоступен';
+      return entry;
+    }
+    try {
+      var request = new XMLHttpRequest();
+      request.open('GET', url, true);
+      request.responseType = 'arraybuffer';
+      request.onload = function () {
+        if (request.status < 200 || request.status >= 300) {
+          entry.status = 'error';
+          entry.error = 'HTTP ' + request.status;
+          return;
+        }
+        try {
+          entry.data = parseGlb(request.response);
+          entry.status = 'ready';
+        } catch (e) {
+          entry.status = 'error';
+          entry.error = e.message;
+        }
+      };
+      request.onerror = function () {
+        entry.status = 'error';
+        entry.error = 'Ассет не загружен';
+      };
+      request.send();
+    } catch (e) {
+      entry.status = 'error';
+      entry.error = e.message;
+    }
+    return entry;
+  }
+
   function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
 
   function sub(a, b) { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
@@ -98,6 +342,96 @@
     var camera = null;
     var primitives = [];
     var glows = [];
+    var glbStats = { ready: 0, loading: 0, error: 0 };
+
+    function safeDim(value, fallback) {
+      var number = Number(value);
+      return isFinite(number) && number > 0 ? number : fallback;
+    }
+
+    function requestAsset(model) {
+      var asset = model && model.asset;
+      if (!asset || !asset.url) return null;
+      return loadGlb(asset.url);
+    }
+
+    function tintedMaterial(materialColor, tint) {
+      if (!materialColor) return tint;
+      var rgb = hexToRgb(materialColor);
+      var base = hexToRgb(tint);
+      var brightness = (rgb[0] + rgb[1] + rgb[2]) / 3;
+      var spread = Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]);
+      if (brightness > 225 && spread < 30) return tint;
+      if (spread < 12 && brightness > 150) {
+        return '#' + glbHex((rgb[0] / 255) * (base[0] / 255)) +
+          glbHex((rgb[1] / 255) * (base[1] / 255)) +
+          glbHex((rgb[2] / 255) * (base[2] / 255));
+      }
+      return materialColor;
+    }
+
+    /* Готовый GLB от Lux3D заменяет процедурную геометрию: это реальная
+     * 3D-модель товара, масштабированная по габаритам его карточки. */
+    function addGlbObject(slot, color) {
+      var model = slot.model3d || {};
+      var entry = requestAsset(model);
+      if (!entry || entry.status !== 'ready' || !entry.data) return false;
+      var geometry = entry.data;
+      var bounds = geometry.bounds;
+      if (!isFinite(bounds.min.x) || !isFinite(bounds.max.x) ||
+          !isFinite(bounds.min.y) || !isFinite(bounds.max.y) ||
+          !isFinite(bounds.min.z) || !isFinite(bounds.max.z)) return false;
+
+      var wall = !!slot.wall || slot.mount === 'wall' || model.mount === 'wall';
+      var ceiling = slot.mount === 'ceiling' || model.mount === 'ceiling';
+      var targetW = safeDim(wall ? (slot.width || slot.w) : slot.w, safeDim(model.w, 0.5));
+      var targetD = safeDim(slot.d, safeDim(model.d, 0.5));
+      var targetH = safeDim(wall ? (slot.height || slot.h) : slot.h, safeDim(model.h, 0.5));
+      var baseY = ceiling
+        ? safeDim(slot.y, spec.height - targetH - 0.05)
+        : wall
+          ? (safeDim(slot.y, model.y || 1.5) - targetH / 2)
+          : (Number(slot.y) || 0);
+
+      var sizeX = Math.max(0.001, bounds.max.x - bounds.min.x);
+      var sizeY = Math.max(0.001, bounds.max.y - bounds.min.y);
+      var sizeZ = Math.max(0.001, bounds.max.z - bounds.min.z);
+      var sx = targetW / sizeX;
+      var sy = targetH / sizeY;
+      var sz = targetD / sizeZ;
+      var centerX = (bounds.min.x + bounds.max.x) / 2;
+      var centerZ = (bounds.min.z + bounds.max.z) / 2;
+      var originX = Number(slot.x) || 0;
+      var originZ = Number(slot.z) || 0;
+      var cos = Math.cos(Number(slot.rot) || 0);
+      var sin = Math.sin(Number(slot.rot) || 0);
+
+      function worldPoint(vertices, index) {
+        var lx = (vertices[index] - centerX) * sx;
+        var ly = (vertices[index + 1] - bounds.min.y) * sy;
+        var lz = (vertices[index + 2] - centerZ) * sz;
+        return {
+          x: originX + lx * cos - lz * sin,
+          y: baseY + ly,
+          z: originZ + lx * sin + lz * cos
+        };
+      }
+
+      var vertices = geometry.vertices;
+      for (var i = 0; i < geometry.triangles; i++) {
+        var offset = i * 9;
+        addPolygon([
+          worldPoint(vertices, offset),
+          worldPoint(vertices, offset + 3),
+          worldPoint(vertices, offset + 6)
+        ], tintedMaterial(geometry.colors[i], color), {
+          alpha: geometry.alphas[i], shade: 1, stroke: ''
+        });
+      }
+      addLabel(labelPoint(slot, baseY + targetH + 0.12), slot.label || slot.product && slot.product.name);
+      glbStats.ready++;
+      return true;
+    }
 
     function resize() {
       if (!canvas || !container) return;
@@ -894,6 +1228,7 @@
 
     function addObject(slot, color) {
       var model = slot.model3d || {};
+      if (addGlbObject(slot, color)) return;
       var kind = model.kind || slot.kind;
       switch (kind) {
         case 'rug': addRug(slot, color); addLabel(labelPoint(slot, 0.16), slot.label || slot.product && slot.product.name); break;
@@ -944,6 +1279,7 @@
     function buildScene() {
       primitives = [];
       glows = [];
+      glbStats = { ready: 0, loading: 0, error: 0 };
       camera = computeCamera();
       addFloor();
 
@@ -959,6 +1295,9 @@
       slots.forEach(function (slot, index) {
         var product = slot.product || null;
         var color = slot.color || product && product.color || palette[(index + 1) % palette.length];
+        var asset = requestAsset(slot.model3d);
+        if (asset && asset.status === 'loading') glbStats.loading++;
+        if (asset && asset.status === 'error') glbStats.error++;
         addObject(slot, color);
       });
     }
@@ -1027,11 +1366,12 @@
       ctx.fillStyle = '#fff';
       ctx.font = Math.round(13 * ratio) + 'px system-ui, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(state.showroom
+      var hudText = state.showroom
         ? '3D-витрина каталога · ' + slots.length + ' товаров Лемана ПРО'
         : spec.length.toFixed(2) + ' × ' + spec.width.toFixed(2) + ' × ' + spec.height.toFixed(2) +
-          ' м · ' + (state.mode === 'inside' ? 'вид изнутри' : 'обзор снаружи'),
-        26 * ratio, canvas.height - 23 * ratio);
+          ' м · ' + (state.mode === 'inside' ? 'вид изнутри' : 'обзор снаружи');
+      if (glbStats.ready) hudText += ' · Lux3D ' + glbStats.ready;
+      ctx.fillText(hudText, 26 * ratio, canvas.height - 23 * ratio);
 
       state.raf = window.requestAnimationFrame(draw);
     }
@@ -1121,5 +1461,5 @@
     }));
   }
 
-  window.Room3D = { mount: mount, mountShowroom: mountShowroom };
+  window.Room3D = { mount: mount, mountShowroom: mountShowroom, parseGlb: parseGlb };
 })();

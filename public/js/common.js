@@ -284,10 +284,7 @@
     var source = product.source === 'lemanapro'
       ? '<span class="badge badge-blue">Лемана ПРО</span>'
       : (String(product.source || '').indexOf('plugin:') === 0 ? '<span class="badge badge-accent">Плагин</span>' : '');
-    var view3d = options.show3d && product.model3d
-      ? '<button class="btn btn-outline btn-sm product-3d-btn" type="button" data-view-3d="' +
-        escapeHtml(product.id) + '">Посмотреть в 3D</button>'
-      : '';
+    var view3d = '';
     return '<article class="product-card">' +
       '<div class="product-image"><img ' + window.imageAttrs(product.image, product.name, product.color) + ' alt="' + escapeHtml(product.name) + '">' +
       '<span class="badge">' + escapeHtml(window.label('category', product.category)) + '</span></div>' +
@@ -299,7 +296,7 @@
       (product.description ? '<p class="product-desc">' + escapeHtml(product.description) + '</p>' : '') +
       '<div class="chips">' + styles + '</div>' +
       '<div class="product-price">' + window.formatPrice(product.price) + '</div>' +
-      view3d + action +
+      action +
       (product.source === 'lemanapro' && product.url && product.url !== '#' && product.url !== 'https://lemanapro.ru/'
         ? '<a class="btn btn-outline btn-sm" href="' + escapeHtml(product.url) + '" target="_blank" rel="noopener">Открыть в магазине</a>'
         : '<span class="small muted">Пример подбора · не для покупки</span>') +

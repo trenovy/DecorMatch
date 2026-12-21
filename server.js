@@ -17,6 +17,8 @@ var vm = require('vm');
 var ROOT = __dirname;
 var PUBLIC_DIR = path.join(ROOT, 'public');
 var Product3D = require(path.join(PUBLIC_DIR, 'js', 'product-3d.js'));
+var RoomPlacement = require(path.join(PUBLIC_DIR, 'js', 'room-placement.js'));
+var Lux3D = require(path.join(ROOT, 'lux3d.js'));
 var DATA_DIR = path.join(ROOT, 'data');
 var DB_FILE = path.join(DATA_DIR, 'db.json');
 var CACHE_FILE = path.join(DATA_DIR, 'lemanapro-cache.json');
@@ -330,7 +332,7 @@ function loadDemoProducts() {
     vm.runInNewContext(code, sandbox, { filename: 'demo-catalog.js' });
     return (sandbox.window.DEMO_CATALOG || []).map(function (product) {
       product.source = 'demo';
-      return Product3D.decorateOne(product);
+      return Lux3D.decorateProduct(Product3D.decorateOne(product));
     });
   } catch (e) {
     console.error('Не удалось загрузить демо-каталог:', e.message);
@@ -614,7 +616,7 @@ function allProducts(base) {
     seen[p.id] = true;
     return true;
   }).map(function (product) {
-    return Product3D.decorateOne(product);
+    return Lux3D.decorateProduct(Product3D.decorateOne(product));
   });
 }
 
@@ -1699,8 +1701,32 @@ function attachSceneModels(art, callback) {
       assigned.push(slot);
     });
 
-    art.productIds = assigned.map(function (slot) { return slot.product.id; });
-    art.models = assigned.map(function (slot) { return slot.model3d; });
+    // Серверная проверка размещения (ограничения/пересечения/проёмы) — отдельный модуль.
+    var placement = RoomPlacement && RoomPlacement.placeScene
+      ? RoomPlacement.placeScene(assigned, art.roomSpec || { length: 5, width: 4, height: 2.7, door: { wall: 'south', offset: 0.4, width: 0.9 }, window: { enabled: false } })
+      : { slots: assigned, placed: assigned, unplaced: [], validation: { ok: true, issues: [] } };
+    art.layout = (placement.slots || assigned).map(function (slot) {
+      // не отдаём внутренние поля
+      var clean = Object.assign({}, slot);
+      delete clean._placement;
+      return clean;
+    });
+    art.placement = {
+      placedCount: (placement.placed || []).length,
+      unplacedCount: (placement.unplaced || []).length,
+      unplaced: (placement.unplaced || []).map(function (s) { return { id: s.id, kind: s.kind, reason: s._placement && s._placement.reason }; }),
+      validation: placement.validation || null
+    };
+    var placedAssigned = (placement.slots || assigned).filter(function (s) { return s.product && (!s._placement || s._placement.ok !== false); });
+    /* Каждый товар, который реально попадает в комнату, получает отдельный
+     * GLB от Lux3D. Задачи ставятся в фон, ответ генерации сцены не ждёт. */
+    placedAssigned.forEach(function (slot) {
+      Lux3D.decorateModel(slot.model3d, slot.product);
+      Lux3D.decorateModel(slot.product.model3d, slot.product);
+    });
+    art.productIds = placedAssigned.map(function (slot) { return slot.product.id; });
+    art.models = placedAssigned.map(function (slot) { return slot.model3d; });
+    Lux3D.enqueueProducts(placedAssigned.map(function (slot) { return slot.product; }));
     if (assigned.length) {
       var objects = assigned.slice(0, 14).map(function (slot) {
         var model = slot.model3d || {};
@@ -2053,15 +2079,18 @@ function handleScene(req, res, pathname, body) {
     completeJob.validation = validation;
     completeJob.result = body.result || null;
     completeJob.updatedAt = new Date().toISOString();
-    if (body.status === 'error' || !validation.ok) {
+    var fatal = body.status === 'error' || validation.fatal === true;
+    if (fatal) {
       completeJob.status = 'error';
-      sceneJobLog(completeJob, 'error', body.error || 'Результат не прошёл валидацию: ' + (validation.reason || 'неизвестная причина'), 'error');
+      sceneJobLog(completeJob, 'error', body.error || 'Результат не прошёл валидацию: ' + (validation.reason || 'неизвестная ошибка'), 'error');
     } else {
       completeJob.status = 'ready';
-      sceneJobLog(completeJob, 'ready', '3D-сцена по чертежу принята: геометрия=' + validation.geometryOk +
-        ', проёмы=' + validation.openingsOk + ', предметов=' + (validation.objects || 0));
+      var warn = (validation.unplaced && validation.unplaced.length) ? (', не размещено=' + validation.unplaced.length) : '';
+      sceneJobLog(completeJob, 'ready', '3D-сцена принята: геометрия=' + validation.geometryOk +
+        ', проёмы=' + validation.openingsOk + ', предметов=' + (validation.objects || 0) + warn);
     }
-    return sendJson(res, 200, { ok: completeJob.status !== 'error', job: completeJob });
+    // ok:true — предупреждения размещения не считаем фатальной ошибкой генерации.
+    return sendJson(res, 200, { ok: true, job: completeJob });
   }
 
   if (pathname.indexOf('/api/scene/') === 0) {
@@ -2080,6 +2109,9 @@ function handleApi(req, res, pathname, body, query) {
   if (handleSupport(req, res, pathname, body) !== null) return;
   if (handleRecommendations(req, res, pathname, body, query) !== null) return;
   if (handleScene(req, res, pathname, body) !== null) return;
+  if (pathname === '/api/lux3d/status' && req.method === 'GET') {
+    return sendJson(res, 200, { ok: true, lux3d: Lux3D.status() });
+  }
   if (pathname === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, time: new Date().toISOString() });
   }
@@ -2127,6 +2159,7 @@ config.pageSize = Math.min(1500, Math.max(1, Number(process.env.LEMANAPRO_PAGE_S
 config.pages = Math.min(20, Math.max(1, Number(process.env.LEMANAPRO_PAGES) || config.pages));
 
 loadState();
+Lux3D.init({ dataDir: DATA_DIR });
 catalogCache = loadCache();
 if (config.token && (!catalogCache || Date.now() - new Date(catalogCache.fetchedAt).getTime() > config.cacheTtl)) {
   refreshCatalog(function (err, catalog) {
@@ -2137,6 +2170,9 @@ if (config.token && (!catalogCache || Date.now() - new Date(catalogCache.fetched
 var server = http.createServer(function (req, res) {
   var parsed = url.parse(req.url, true);
   var pathname = decodeURIComponent(parsed.pathname || '/');
+
+  var assetMatch = pathname.match(/^\/api\/assets\/lux3d\/([^/]+)$/);
+  if (assetMatch) return Lux3D.serveAsset(res, decodeURIComponent(assetMatch[1]));
 
   if (pathname.indexOf('/api/') === 0) {
     return readBody(req, function (err, body) {
@@ -2163,6 +2199,9 @@ server.listen(PORT, function () {
   console.log(happyEnabled()
     ? 'HappyOyster подключён: ' + happyConfig().host
     : 'HappyOyster не настроен — 3D-сцена строится локально по чертежу комнаты');
+  console.log(Lux3D.enabled()
+    ? 'Lux3D подключён (' + Lux3D.status().region + '): GLB-ассеты товаров генерируются автоматически'
+    : 'Lux3D не настроен — в 3D-комнате используется локальная геометрия по габаритам каталога');
   console.log('Демо-аккаунты: пользователь user@decormatch.ru / user123');
   console.log('              администратор admin@decormatch.ru / admin123');
   console.log('              разработчик developer@decormatch.ru / dev123');

@@ -139,12 +139,7 @@
 
   document.getElementById('showroom-btn').addEventListener('click', function () { openShowroom(); });
 
-  els.products.addEventListener('click', function (event) {
-    var button = event.target.closest ? event.target.closest('[data-view-3d]') : null;
-    if (!button) return;
-    event.preventDefault();
-    openShowroom(button.getAttribute('data-view-3d'));
-  });
+  /* 3D-кнопка карточки каталога отключена по требованию. */
 
   els.showroomMode.addEventListener('click', function () {
     if (!showroomViewer) return;

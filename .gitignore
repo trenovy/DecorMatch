@@ -1,6 +1,8 @@
 .env
 data/db.json
 data/lemanapro-cache.json
+data/lux3d-assets.json
+data/lux3d-assets/
 node_modules/
 output/
 *.log

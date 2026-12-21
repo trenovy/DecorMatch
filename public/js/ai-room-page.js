@@ -365,22 +365,36 @@
     }).catch(function () { return []; });
   }
 
-  function renderProducts(items) {
+  function renderProducts(items, placement) {
     selectedIds = {};
     lastProducts = {};
     items.forEach(function (product) {
       lastProducts[product.id] = product;
       selectedIds[product.id] = true;
     });
-    productsBox.innerHTML = items.length
-      ? '<h4>Реальные товары каталога в сцене</h4><div class="grid grid-2">' + items.map(function (product) {
+    var unplaced = placement && Array.isArray(placement.unplaced) ? placement.unplaced : [];
+    var note = '';
+    if (placement && placement.validation) {
+      var v = placement.validation;
+      var issues = Array.isArray(v.issues) ? v.issues : [];
+      if (!v.ok || issues.length || unplaced.length) {
+        note = '<div class="alert alert-danger mt-12"><strong>Проверка размещения:</strong> '
+          + (issues.length ? ('ограничения/конфликты: ' + escape(issues.slice(0,4).map(function(i){return i.type + (i.kind ? ' ('+i.kind+')' : (i.a&&i.b ? ' ('+i.a+'×'+i.b+')' : ''));}).join(', '))) : 'ограничения проверены')
+          + (unplaced.length ? ('. Не размещены: ' + escape(unplaced.slice(0,5).map(function(u){ return (u.product || u.kind || u.id); }).join(', ')) + (unplaced.length>5 ? '…' : '')) : '')
+          + '.</div>';
+      } else {
+        note = '<div class="alert alert-success mt-12"><strong>Проверка размещения:</strong> пересечений и нарушений границ/проёмов не обнаружено.</div>';
+      }
+    }
+    productsBox.innerHTML = (items.length
+      ? '<h4>Реальные товары Лемана ПРО в сцене</h4>' + note + '<div class="grid grid-2">' + items.map(function (product) {
         return '<div class="line-item"><img ' + window.imageAttrs(product.image, product.name, product.color) + ' alt="">' +
           '<div class="grow"><div class="name">' + escape(product.name) + '</div>' +
           '<div class="meta">' + window.formatPrice(product.price) + '</div>' +
           (product.description ? '<div class="small muted">' + escape(product.description) + '</div>' : '') +
-          '</div><button class="btn btn-primary btn-sm" data-select="' + escape(product.id) + '">✓</button></div>';
+          '<button class="btn btn-primary btn-sm" data-select="' + escape(product.id) + '">✓</button></div></div>';
       }).join('') + '</div>'
-      : '<p class="muted">Подбор товаров временно недоступен. Проект можно сохранить без списка покупок.</p>';
+      : '<p class="muted">Подходящих товаров пока не найдено. Сцена будет показана без лишних пустот.</p>' + note);
   }
 
   productsBox.addEventListener('click', function (event) {
@@ -391,7 +405,7 @@
       delete selectedIds[id];
       button.classList.remove('btn-primary');
       button.classList.add('btn-outline');
-      button.textContent = '＋';
+      button.textContent = 'Выбрать';
     } else {
       selectedIds[id] = true;
       button.classList.remove('btn-outline');
@@ -610,8 +624,25 @@
     if (art.roomSpec) roomSpec = window.RoomBlueprint.normalise(art.roomSpec);
     renderArtDirection(art);
     return loadProducts(art).then(function (products) {
-      slots = assignProducts((art.layout || []).map(function (slot) { return Object.assign({}, slot); }), products);
-      var visible = slots.filter(function (slot) { return !!slot.product; }).map(function (slot) { return slot.product; });
+      var assigned = assignProducts((art.layout || []).map(function (slot) { return Object.assign({}, slot); }), products);
+      var placement = placeSlotsSafely.lastResult || { placed: assigned.filter(function(s){return !s._skip;}), unplaced: assigned.filter(function(s){return s._skip;}), validation: { ok: true, issues: [] } };
+      var unplaced = assigned.filter(function (slot) { return slot._skip && slot.product; });
+      // Все подобранные нейросетью/подбором объекты должны быть видны в 3D.
+      // Конфликты не "впихиваются": solver размещает по ограничениям; если места нет,
+      // объект остаётся в сцене в безопасной позиции и помечается в отчёте валидации.
+      slots = assigned.filter(function (slot) { return slot.product; });
+      var visible = slots.map(function (slot) { return slot.product; });
+      // Валидация по фактически отрисованным объектам.
+      if (window.RoomPlacement && window.RoomPlacement.validateLayout) {
+        var realValidation = window.RoomPlacement.validateLayout(slots, roomSpec);
+        placement.validation = {
+          ok: realValidation.ok && unplaced.length === 0,
+          issues: realValidation.issues || [],
+          count: realValidation.count,
+          unplacedCount: unplaced.length,
+          placedCount: slots.length - unplaced.length
+        };
+      }
       var seen = Object.create(null);
       visible = visible.filter(function (product) {
         if (seen[product.id]) return false;
@@ -624,28 +655,43 @@
         lastProducts[product.id] = product;
         selectedIds[product.id] = true;
       });
-      renderProducts(visible);
+      art.placement = {
+        placedCount: visible.length,
+        unplaced: unplaced.map(function (s) {
+          return { kind: s.kind, id: s.id, reason: (s._placementIssue && s._placementIssue.type) || 'no-free-space', product: s.product && s.product.name };
+        }),
+        validation: placement.validation || null
+      };
+      renderProducts(visible, art.placement);
 
-      setStage('review', 'active', 'Проверяем геометрию, проёмы и расстановку');
-      var validation = {
-        ok: true,
+      setStage('review', 'active', 'Проверяем геометрию, проёмы, пересечения и расстановку');
+      var validation = Object.assign({
         geometryOk: true,
         openingsOk: !window.RoomBlueprint.validate(roomSpec),
         objects: visible.length,
         width: roomSpec.length,
         height: roomSpec.width,
         depth: roomSpec.height
+      }, (placement.validation || {}));
+      validation.unplaced = art.placement.unplaced;
+      validation.objects = visible.length;
+      validation.placementOk = !!(placement.validation ? placement.validation.ok : (unplaced.length === 0));
+      // Сцена собрана; конфликты размещения показываем как предупреждение, не как фатальную ошибку.
+      validation.ok = true;
+      var result = {
+        kind: 'local3d',
+        validation: validation,
+        products: visible,
+        image: window.RoomBlueprint.toDataURL(roomSpec)
       };
+      // Завершение job — best-effort: локальная 3D-сцена уже собрана.
       return window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
         status: 'ok', validation: validation,
-        result: { kind: 'local3d', source: 'client-room-3d', objects: visible.length }
+        result: { kind: 'local3d', source: 'client-room-3d', objects: visible.length, unplaced: unplaced.length }
       }).then(function (complete) {
-        return finishJob(complete.job || job, {
-          kind: 'local3d',
-          validation: validation,
-          products: visible,
-          image: window.RoomBlueprint.toDataURL(roomSpec)
-        });
+        return finishJob((complete && complete.job) || job, result);
+      }).catch(function () {
+        return finishJob(job, result);
       });
     }).catch(function (error) {
       window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
