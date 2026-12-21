@@ -4,7 +4,7 @@
 
 - **Лабораторная работа №1** — подбор декора по фото, извлечение палитры, открытая плагинная архитектура, работа без обязательной регистрации.
 - **Лабораторная работа №2** — проекты ремонта, каталоги отделки/мебели/декора, рекомендации, сводка, список покупок, админка и Plugin Manager.
-- **3D-конструктор** — генерация идеи ремонта по размерам комнаты, двери и окна; интерактивная 3D-визуализация на canvas, реальные GLB-модели товаров от Lux3D и облачный рендер HappyOyster.
+- **3D-конструктор** — генерация идеи ремонта по размерам комнаты, двери и окна; интерактивный WebGL-рендер на Three.js с PBR-GLB от Lux3D, HDR-окружением, тенями и световыми сценариями; облачный рендер HappyOyster. Canvas-рендерер сохранён как резерв для окружений без WebGL.
 
 ## Запуск
 
@@ -111,11 +111,24 @@ LUX3D_POLL_INTERVAL=8             # секунд между опросами
 LUX3D_MAX_POLL_ATTEMPTS=90
 LUX3D_CONCURRENCY=1               # 1–4 задачи одновременно
 LUX3D_TEXT_FALLBACK=true          # false — пропускать товары без публичного фото
+LUX3D_ENABLE_PBR=true             # enablePbr: true в запросе Lux3D
+LUX3D_AI_PREDICT_SIZE=true        # aiPredictSize: true в запросе Lux3D
 ```
 
-Сервер использует `POST /lux3d/v1/generate/img-to-3d/task/create`, опрос `GET /lux3d/v1/generate/task/get?taskid=…` и скачивает GLB из `d.outputs[].content`. Заголовок — `Authorization: <ключ>` без `Bearer`. Для товара без публичного фото включается text-to-3d по названию и описанию. Статус очереди и кэша доступен через `GET /api/lux3d/status`. Ключи и исходные URL не передаются в браузер: наружу уходит только локальный URL готового файла.
+Сервер использует `POST /lux3d/v1/generate/img-to-3d/task/create`, опрос `GET /lux3d/v1/generate/task/get?taskid=…` и скачивает GLB из `d.outputs[].content`. Заголовок — `Authorization: <ключ>` без `Bearer`. В запросе передаются `version`, `faceCount`, `outputFormat: ['glb']`, `enablePbr` и `aiPredictSize`. Для товара без публичного фото включается text-to-3d по названию и описанию.
 
-Локальный fallback не использует photo-outpaint и 360°-панорамы: `public/js/room-3d.js` рендерит настоящую трёхмерную геометрию по заданным метрам, а при наличии GLB заменяет её реальной моделью товара. Файлы `scene-pipeline.js` и `pano-viewer.js` оставлены в репозитории как legacy для старого фото-сценария, но на `/ai-room.html` больше не подключаются.
+Полученный GLB разбирается на сервере: считается число полигонов, а корневой узел масштабируется и центрируется по габаритам товара из `model3d` (ширина × высота × глубина). Исходные вершины, индексы и PBR-материалы не перезаписываются. Статус очереди, кэша, PBR и нормализации доступен через `GET /api/lux3d/status`. Ключи и исходные URL не передаются в браузер: наружу уходит только локальный URL готового файла.
+
+Локальный fallback не использует photo-outpaint и 360°-панорамы: при отсутствии GLB сцена строит настоящую трёхмерную геометрию по заданным метрам. Файлы `scene-pipeline.js` и `pano-viewer.js` оставлены в репозитории как legacy для старого фото-сценария, но на `/ai-room.html` больше не подключаются.
+
+### Контракты сцены и WebGL-рендер
+
+`public/js/scene-contracts.js` собирает два JSON-контракта, общих для placement, Asset Resolver и рендерера:
+
+- `layout_scene_graph` — объекты с `position`, `rotation_deg`, `scale`, `dimensions_m`, `parent`, `relations` (5-DoF), статусом размещения и причиной предупреждения;
+- `asset_manifest` — `glb_url`, габариты, `pbr`, число полигонов, `ai_predict_size`, `normalized`, исходная карточка и статус генерации.
+
+Контракты создаются на сервере в `art.sceneContracts`, доступны через `GET /api/scene/contracts/:id` и сохраняются вместе с проектом; клиент пересобирает их после локального placement. `public/js/room-3d-webgl.js` — основной viewer: `THREE.WebGLRenderer`, GLTFLoader для PBR-GLB, процедурная архитектура с проёмами, мягкие тени, ACES-тонмаппинг, процедурное HDR-окружение, легкий bloom и переключаемые группы света «день/вечер/акцент». Кнопка «Свет» доступна в полноэкранном просмотре. Если WebGL недоступен, `public/js/room-3d.js` автоматически использует software canvas без внешних зависимостей.
 
 ### API сцены
 
@@ -126,6 +139,7 @@ LUX3D_TEXT_FALLBACK=true          # false — пропускать товары 
 | `GET` | `/api/scene/jobs/:id` | статус, логи, результат; опрос HappyOyster |
 | `POST` | `/api/scene/jobs/:id/session` | выдать temporary key + ticket для 3D-просмотра |
 | `POST` | `/api/scene/jobs/:id/complete` | зафиксировать валидацию 3D-сцены и список предметов |
+| `GET` | `/api/scene/contracts/:id` | `layout_scene_graph.json` и `asset_manifest.json` задачи |
 | `GET` | `/api/lux3d/status` | очередь, кэш и статус GLB-ассетов Lux3D |
 | `GET` | `/api/assets/lux3d/<hash>.glb` | готовый GLB-файл товара из серверного кэша |
 | `GET` | `/api/catalog/models` | 3D-описания карточек (фильтры `category`, `room`) |
@@ -174,9 +188,13 @@ public/
   js/demo-catalog.js              88 реальных товаров Лемана ПРО
   js/product-3d.js                Единый 3D-паспорт товара, категории и габариты
   js/room-placement.js            Размещение: границы, AABB+OBB/SAT, проёмы, зоны, валидация
+  js/scene-contracts.js           layout_scene_graph.json и asset_manifest.json (5-DoF + PBR-GLB)
   js/room-blueprint.js            Нормализация и проверка чертежа, план комнаты
+  js/room-3d-webgl.js             Основной WebGL-рендер: Three.js, PBR-GLB, HDR, тени, bloom
   js/room-3d.js                   Canvas-рендер комнаты, GLB Lux3D и процедурный fallback
   js/ai-room-page.js              Генерация сцены, отчёт размещения и 3D-просмотр
+  vendor/three.min.js             Локальная копия Three.js r128 (лицензия в THREE_LICENSE.txt)
+  vendor/*GLTFLoader/Postprocessing*.js  GLTFLoader, EffectComposer, RenderPass, Bloom
   js/cabinet-page.js, cart-page.js, common.js, api.js  Общие страницы и helpers
   js/scene-pipeline.js, pano-viewer.js  Legacy-фото-панорама (не используется на /ai-room.html)
   js/palette.js                   Извлечение палитры из фото (k-means, только в браузере)

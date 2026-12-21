@@ -459,7 +459,13 @@
         slots: slots, products: lastResult.products || [],
         mode: previewViewer ? previewViewer.getMode() : 'orbit'
       });
-      immersiveBadge.textContent = '3D · чертёж комнаты';
+      immersiveBadge.textContent = '3D · ' +
+        (window.Room3D.rendererName && window.Room3D.rendererName() === 'webgl' ? 'WebGL/PBR' : 'чертёж комнаты');
+      var lightButton = document.getElementById('immersive-light');
+      if (lightButton) {
+        var lighting = immersiveViewer && immersiveViewer.getLighting ? immersiveViewer.getLighting() : 'day';
+        lightButton.textContent = 'Свет: ' + LIGHTING_LABELS[lighting];
+      }
       immersiveHint.textContent = 'Перетащите, чтобы повернуть модель · колесо мыши — приближение';
       setControlState(true);
       document.getElementById('immersive-mode').textContent =
@@ -479,6 +485,18 @@
       var button = document.getElementById(id);
       if (button) button.disabled = !enabled;
     });
+    var light = document.getElementById('immersive-light');
+    if (light) light.disabled = !enabled || !(immersiveViewer && immersiveViewer.setLighting);
+  }
+
+  var LIGHTING_LABELS = { day: 'день', evening: 'вечер', accent: 'акцент' };
+  function toggleLighting(viewer) {
+    if (!viewer || !viewer.setLighting) return;
+    var order = ['day', 'evening', 'accent'];
+    var current = viewer.getLighting ? viewer.getLighting() : 'day';
+    var next = order[(order.indexOf(current) + 1) % order.length];
+    viewer.setLighting(next);
+    document.getElementById('immersive-light').textContent = 'Свет: ' + LIGHTING_LABELS[next];
   }
 
   function startHappyViewer() {
@@ -552,6 +570,7 @@
     if (activeViewer()) activeViewer().zoom(8);
   });
   document.getElementById('immersive-mode').addEventListener('click', function () { toggleMode(immersiveViewer); });
+  document.getElementById('immersive-light').addEventListener('click', function () { toggleLighting(immersiveViewer); });
   document.getElementById('preview-mode').addEventListener('click', function () { toggleMode(previewViewer); });
 
   document.addEventListener('keydown', function (event) {
@@ -678,16 +697,27 @@
       validation.placementOk = !!(placement.validation ? placement.validation.ok : (unplaced.length === 0));
       // Сцена собрана; конфликты размещения показываем как предупреждение, не как фатальную ошибку.
       validation.ok = true;
+      art.roomSpec = art.roomSpec || roomSpec;
+      /* Единый контракт сцены: 5-DoF для рендерера и манифест GLB/PBR. */
+      var contracts = window.SceneContracts
+        ? window.SceneContracts.build(art, { slots: slots, products: visible })
+        : null;
       var result = {
         kind: 'local3d',
         validation: validation,
         products: visible,
+        contracts: contracts,
         image: window.RoomBlueprint.toDataURL(roomSpec)
       };
       // Завершение job — best-effort: локальная 3D-сцена уже собрана.
       return window.apiPost('/api/scene/jobs/' + encodeURIComponent(job.id) + '/complete', {
         status: 'ok', validation: validation,
-        result: { kind: 'local3d', source: 'client-room-3d', objects: visible.length, unplaced: unplaced.length }
+        result: {
+          kind: 'local3d', source: 'client-room-3d', objects: visible.length,
+          unplaced: unplaced.length,
+          layout_scene_graph: contracts ? contracts.layout_scene_graph : null,
+          asset_manifest: contracts ? contracts.asset_manifest : null
+        }
       }).then(function (complete) {
         return finishJob((complete && complete.job) || job, result);
       }).catch(function () {
@@ -723,14 +753,16 @@
       artDirection: art,
       roomSpec: roomSpec,
       slots: slots,
-      products: result.products || []
+      products: result.products || [],
+      contracts: result.contracts || (art && art.sceneContracts) || null
     };
     document.getElementById('immersive-title').textContent = lastResult.name;
     if (lastResult.kind === 'happyoyster') {
       immersiveBadge.textContent = 'HappyOyster · 3D';
       layer.style.backgroundImage = lastResult.image ? 'url("' + lastResult.image + '")' : '';
     } else {
-      immersiveBadge.textContent = '3D · чертёж комнаты';
+      immersiveBadge.textContent = '3D · ' +
+        (window.Room3D.rendererName && window.Room3D.rendererName() === 'webgl' ? 'WebGL/PBR' : 'чертёж комнаты');
       layer.style.backgroundImage = '';
     }
     document.getElementById('save-room').value = (art.roomType || roomSpec.roomType || 'living');
@@ -872,7 +904,9 @@
             mount: slot.mount
           };
         }),
-        validation: lastResult.validation
+        validation: lastResult.validation,
+        layout_scene_graph: lastResult.contracts ? lastResult.contracts.layout_scene_graph : null,
+        asset_manifest: lastResult.contracts ? lastResult.contracts.asset_manifest : null
       } : null
     }).then(function (data) {
       var keep = window.getGuestItems().filter(function (item) { return checked.indexOf(item.productId) === -1; });

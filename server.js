@@ -18,6 +18,7 @@ var ROOT = __dirname;
 var PUBLIC_DIR = path.join(ROOT, 'public');
 var Product3D = require(path.join(PUBLIC_DIR, 'js', 'product-3d.js'));
 var RoomPlacement = require(path.join(PUBLIC_DIR, 'js', 'room-placement.js'));
+var SceneContracts = require(path.join(PUBLIC_DIR, 'js', 'scene-contracts.js'));
 var Lux3D = require(path.join(ROOT, 'lux3d.js'));
 var DATA_DIR = path.join(ROOT, 'data');
 var DB_FILE = path.join(DATA_DIR, 'db.json');
@@ -33,7 +34,8 @@ var MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon'
+  '.ico': 'image/x-icon',
+  '.glb': 'model/gltf-binary'
 };
 
 var COLOR_NAMES = {
@@ -1726,6 +1728,13 @@ function attachSceneModels(art, callback) {
     });
     art.productIds = placedAssigned.map(function (slot) { return slot.product.id; });
     art.models = placedAssigned.map(function (slot) { return slot.model3d; });
+    /* Контракты 3D-сцены: позиции/повороты/масштабы и манифест GLB/PBR.
+     * Клиент может пересобрать сцену без повторного подбора товаров. */
+    art.roomSpec = art.roomSpec || { length: 5, width: 4, height: 2.7 };
+    art.sceneContracts = SceneContracts.build(art, {
+      slots: art.layout,
+      products: placedAssigned.map(function (slot) { return slot.product; })
+    });
     Lux3D.enqueueProducts(placedAssigned.map(function (slot) { return slot.product; }));
     if (assigned.length) {
       var objects = assigned.slice(0, 14).map(function (slot) {
@@ -2049,6 +2058,26 @@ function handleScene(req, res, pathname, body) {
       sendJson(res, 200, { ok: true, job: existing });
     });
     return true;
+  }
+
+  var contractMatch = pathname.match(/^\/api\/scene\/contracts\/([^/]+)$/);
+  if (contractMatch && req.method === 'GET') {
+    var contractUser = requireUser(req, res);
+    if (!contractUser) return true;
+    var contractJob = sceneJobs[decodeURIComponent(contractMatch[1])];
+    if (!contractJob || contractJob.userId !== contractUser.id) {
+      return sendJson(res, 404, { ok: false, error: 'Задача не найдена' });
+    }
+    var contracts = contractJob.artDirection && contractJob.artDirection.sceneContracts
+      ? contractJob.artDirection.sceneContracts
+      : SceneContracts.build(contractJob.artDirection || {}, {});
+    return sendJson(res, 200, {
+      ok: true,
+      jobId: contractJob.id,
+      layout_scene_graph: contracts.layout_scene_graph || null,
+      asset_manifest: contracts.asset_manifest || null,
+      scene: contracts.scene || null
+    });
   }
 
   var sessionMatch = pathname.match(/^\/api\/scene\/jobs\/([^/]+)\/session$/);

@@ -65,6 +65,8 @@ function config() {
     timeout: timeout,
     concurrency: clamp(Number(env.LUX3D_CONCURRENCY) || 1, 1, 4),
     textFallback: String(env.LUX3D_TEXT_FALLBACK || 'true').toLowerCase() !== 'false',
+    pbr: String(env.LUX3D_ENABLE_PBR || env.LUX3D_PBR || 'true').toLowerCase() !== 'false',
+    aiPredictSize: String(env.LUX3D_AI_PREDICT_SIZE || 'true').toLowerCase() !== 'false',
     publicBase: String(env.LUX3D_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '')
   };
 }
@@ -76,6 +78,130 @@ function safeError(value) {
   var key = config().key;
   if (key) message = message.split(key).join('[REDACTED]');
   return message.slice(0, 600);
+}
+
+/* Минимальный разбор GLB на сервере: только то, что нужно для манифеста
+ * (полигоны, габариты) и для пост-масштабирования под каталог. */
+function decodeGlbText(bytes) { return new Buffer(bytes).toString('utf8'); }
+
+function glbChunks(buffer) {
+  if (!buffer || buffer.byteLength < 20) return null;
+  var view = new DataView(buffer);
+  if (view.getUint32(0, true) !== 0x46546c67) return null;
+  var total = Math.min(view.getUint32(8, true), buffer.byteLength);
+  var offset = 12;
+  var result = { json: null, bin: null };
+  while (offset + 8 <= total) {
+    var length = view.getUint32(offset, true);
+    var type = view.getUint32(offset + 4, true);
+    var start = offset + 8;
+    if (start + length > total) break;
+    if (type === 0x4e4f534a) {
+      try { result.json = JSON.parse(decodeGlbText(new Uint8Array(buffer, start, length))); }
+      catch (e) { return null; }
+    } else if (type === 0x004e4942) {
+      result.bin = { offset: start, length: length };
+    }
+    offset = start + length;
+  }
+  return result.json && result.bin ? result : null;
+}
+
+function accessorCount(gltf, index) {
+  var accessor = gltf.accessors && gltf.accessors[index];
+  return accessor ? Math.max(0, Number(accessor.count) || 0) : 0;
+}
+
+function glbTriangleCount(gltf) {
+  var count = 0;
+  (gltf.meshes || []).forEach(function (mesh) {
+    (mesh.primitives || []).forEach(function (primitive) {
+      if (primitive.mode != null && primitive.mode !== 4) return;
+      var indexed = accessorCount(gltf, primitive.indices);
+      var positions = accessorCount(gltf, primitive.attributes && primitive.attributes.POSITION);
+      count += Math.floor((indexed || positions) / 3);
+    });
+  });
+  return count;
+}
+
+function glbBounds(gltf) {
+  var min = { x: Infinity, y: Infinity, z: Infinity };
+  var max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  (gltf.meshes || []).forEach(function (mesh) {
+    (mesh.primitives || []).forEach(function (primitive) {
+      var accessor = gltf.accessors && gltf.accessors[primitive.attributes && primitive.attributes.POSITION];
+      if (!accessor || !accessor.min || !accessor.max || accessor.min.length < 3 || accessor.max.length < 3) return;
+      for (var axis = 0; axis < 3; axis++) {
+        min[['x', 'y', 'z'][axis]] = Math.min(min[['x', 'y', 'z'][axis]], Number(accessor.min[axis]));
+        max[['x', 'y', 'z'][axis]] = Math.max(max[['x', 'y', 'z'][axis]], Number(accessor.max[axis]));
+      }
+    });
+  });
+  if (!isFinite(min.x) || !isFinite(min.y) || !isFinite(min.z) ||
+      !isFinite(max.x) || !isFinite(max.y) || !isFinite(max.z)) return null;
+  return { min: min, max: max };
+}
+
+/* Добавляем корневой узел с масштабом и центрированием — исходные VERTEX-
+ * данные не трогаем, поэтому PBR-атрибуты и индексы остаются валидными. */
+function normalizeGlbSize(buffer, dims, info) {
+  if (!info || !info.json || !info.bin || !dims) return null;
+  var bounds = glbBounds(info.json);
+  if (!bounds) return null;
+  var size = {
+    x: bounds.max.x - bounds.min.x,
+    y: bounds.max.y - bounds.min.y,
+    z: bounds.max.z - bounds.min.z
+  };
+  var target = {
+    x: Number(dims.width), y: Number(dims.height), z: Number(dims.depth)
+  };
+  if (!isFinite(size.x) || !isFinite(size.y) || !isFinite(size.z) ||
+      size.x <= 0 || size.y <= 0 || size.z <= 0 ||
+      !isFinite(target.x) || !isFinite(target.y) || !isFinite(target.z) ||
+      target.x <= 0 || target.y <= 0 || target.z <= 0) return null;
+
+  var scale = {
+    x: target.x / size.x, y: target.y / size.y, z: target.z / size.z
+  };
+  var gltf = JSON.parse(JSON.stringify(info.json));
+  gltf.nodes = gltf.nodes || [];
+  gltf.scenes = gltf.scenes || [{ nodes: [] }];
+  var sceneIndex = Number(gltf.scene) || 0;
+  var scene = gltf.scenes[sceneIndex] || gltf.scenes[0];
+  var roots = (scene.nodes || []).slice();
+  if (!roots.length) return null;
+  var rootIndex = gltf.nodes.length;
+  gltf.nodes.push({
+    name: 'DecorMatch catalog dimensions',
+    children: roots,
+    translation: [
+      -((bounds.min.x + bounds.max.x) / 2) * scale.x,
+      -bounds.min.y * scale.y,
+      -((bounds.min.z + bounds.max.z) / 2) * scale.z
+    ],
+    scale: [scale.x, scale.y, scale.z]
+  });
+  scene.nodes = [rootIndex];
+
+  var text = JSON.stringify(gltf);
+  while (text.length % 4) text += ' ';
+  var jsonBuffer = new Buffer(text, 'utf8');
+  var binBuffer = new Buffer(buffer.slice(info.bin.offset, info.bin.offset + info.bin.length));
+  var total = 12 + 8 + jsonBuffer.length + 8 + binBuffer.length;
+  var out = new Buffer(total);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(total, 8);
+  out.writeUInt32LE(jsonBuffer.length, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBuffer.copy(out, 20);
+  var binHeader = 20 + jsonBuffer.length;
+  out.writeUInt32LE(binBuffer.length, binHeader);
+  out.writeUInt32LE(0x004e4942, binHeader + 4);
+  binBuffer.copy(out, binHeader + 8);
+  return out;
 }
 
 function ensureDir(dir) {
@@ -171,6 +297,11 @@ function assetInfo(entry) {
     sourceImage: entry.image || '',
     version: entry.version || '',
     faceCount: entry.faceCount || 0,
+    pbr: entry.pbr !== false,
+    aiPredictSize: entry.aiPredictSize !== false,
+    polygons: entry.polygons || 0,
+    dimensions_m: entry.dimensions_m || null,
+    normalized: !!entry.normalized,
     generatedAt: entry.generatedAt || '',
     error: entry.error || '',
     reason: entry.reason || ''
@@ -256,7 +387,16 @@ function enqueue(product, callback) {
       taskId: '',
       error: '',
       generatedAt: '',
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
+      pbr: cfg.pbr,
+      aiPredictSize: cfg.aiPredictSize,
+      polygons: 0,
+      normalized: false,
+      dimensions_m: product.model3d ? {
+        width: Number(product.model3d.w) || 0,
+        depth: Number(product.model3d.d) || 0,
+        height: Number(product.model3d.h) || 0
+      } : null
     };
     state[key] = entry;
     queue.push(key);
@@ -392,7 +532,9 @@ function buildPayload(entry) {
   var payload = {
     version: cfg.version,
     faceCount: cfg.faceCount,
-    outputFormat: ['glb']
+    outputFormat: ['glb'],
+    enablePbr: cfg.pbr,
+    aiPredictSize: cfg.aiPredictSize
   };
   if (entry.sourceMode === 'text') {
     payload.prompt = ('3D model of ' + String(entry.name || 'interior décor item') +
@@ -446,9 +588,12 @@ function startTask(entry) {
     if (error) return finishEntry(entry, 'error', error);
     var taskId = parseTaskId(response && response.d);
     if (!taskId) return finishEntry(entry, 'error', 'Lux3D не вернул taskId');
+    var cfg = config();
     entry.taskId = String(taskId);
-    entry.version = config().version;
-    entry.faceCount = config().faceCount;
+    entry.version = cfg.version;
+    entry.faceCount = cfg.faceCount;
+    entry.pbr = cfg.pbr;
+    entry.aiPredictSize = cfg.aiPredictSize;
     save();
     syncRefs(entry);
     pollTask(entry, 0);
@@ -581,6 +726,17 @@ function completeTask(entry, data) {
     if (!buffer || buffer.length < 20 || buffer.readUInt32LE(0) !== 0x46546c67) {
       return finishEntry(entry, 'error', 'Lux3D вернул файл не в формате GLB');
     }
+    var arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    var info = glbChunks(arrayBuffer);
+    entry.polygons = info ? glbTriangleCount(info.json) : 0;
+    entry.normalized = false;
+    if (info && entry.dimensions_m) {
+      var fitted = normalizeGlbSize(arrayBuffer, entry.dimensions_m, info);
+      if (fitted) {
+        buffer = fitted;
+        entry.normalized = true;
+      }
+    }
     var file = entry.key + '.glb';
     try {
       fs.writeFileSync(path.join(assetsDir, file), buffer);
@@ -614,6 +770,10 @@ function status() {
       status: entry.status,
       taskId: entry.taskId || '',
       url: entry.asset ? entry.asset.url : '',
+      polygons: entry.polygons || 0,
+      pbr: entry.pbr !== false,
+      aiPredictSize: entry.aiPredictSize !== false,
+      normalized: !!entry.normalized,
       error: entry.error || ''
     });
   });
@@ -624,6 +784,8 @@ function status() {
     baseUrl: cfg.baseUrl,
     version: cfg.version,
     faceCount: cfg.faceCount,
+    pbr: cfg.pbr,
+    aiPredictSize: cfg.aiPredictSize,
     concurrency: cfg.concurrency,
     queue: queue.length,
     active: active,

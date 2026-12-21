@@ -301,6 +301,16 @@
 
   function mount(container, options) {
     options = options || {};
+    /* WebGL — основной рендер: PBR-материалы GLB, HDR-окружение и тени.
+     * Software canvas остаётся резервом для окружений без WebGL. */
+    if (!options.forceCanvas && window.Room3DWebGL && window.Room3DWebGL.available()) {
+      try {
+        var webgl = window.Room3DWebGL.mount(container, options);
+        if (webgl) return webgl;
+      } catch (e) {
+        if (console && console.warn) console.warn('[room-3d] WebGL недоступен, используется canvas: ' + e.message);
+      }
+    }
     var spec = window.RoomBlueprint ? window.RoomBlueprint.normalise(options.roomSpec) : options.roomSpec;
     var art = options.artDirection || {};
     var slots = options.slots || art.layout || [];
@@ -1461,5 +1471,12 @@
     }));
   }
 
-  window.Room3D = { mount: mount, mountShowroom: mountShowroom, parseGlb: parseGlb };
+  window.Room3D = {
+    mount: mount,
+    mountShowroom: mountShowroom,
+    parseGlb: parseGlb,
+    rendererName: function () {
+      return window.Room3DWebGL && window.Room3DWebGL.available() ? 'webgl' : 'canvas';
+    }
+  };
 })();
