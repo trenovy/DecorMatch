@@ -392,16 +392,23 @@
           !isFinite(bounds.min.y) || !isFinite(bounds.max.y) ||
           !isFinite(bounds.min.z) || !isFinite(bounds.max.z)) return false;
 
-      var wall = !!slot.wall || slot.mount === 'wall' || model.mount === 'wall';
+      /* `wall` у мебели означает «у стены», а не настенный монтаж. Явная
+       * напольная позиция слота важнее classifications подобранного товара. */
+      var mountedKind = /artwork|mirror|clock|frame|curtain|surface-wall|shelf/i;
+      var slotKind = String(slot.kind || '').toLowerCase();
+      var mounted = slot.mount === 'wall' ||
+        (!!slot.wall && mountedKind.test(slotKind)) ||
+        (!!slot.wall && (slot.y == null || Number(slot.y) > 0) &&
+          (model.mount === 'wall' || mountedKind.test(String(model.kind || ''))));
       var ceiling = slot.mount === 'ceiling' || model.mount === 'ceiling';
-      var targetW = safeDim(wall ? (slot.width || slot.w) : slot.w, safeDim(model.w, 0.5));
+      var targetW = safeDim(mounted ? (slot.width || slot.w) : slot.w, safeDim(model.w, 0.5));
       var targetD = safeDim(slot.d, safeDim(model.d, 0.5));
-      var targetH = safeDim(wall ? (slot.height || slot.h) : slot.h, safeDim(model.h, 0.5));
+      var targetH = safeDim(mounted ? (slot.height || slot.h) : slot.h, safeDim(model.h, 0.5));
       var baseY = ceiling
         ? safeDim(slot.y, spec.height - targetH - 0.05)
-        : wall
+        : mounted
           ? (safeDim(slot.y, model.y || 1.5) - targetH / 2)
-          : (Number(slot.y) || 0);
+          : Math.max(0, Number(slot.y) || 0);
 
       var sizeX = Math.max(0.001, bounds.max.x - bounds.min.x);
       var sizeY = Math.max(0.001, bounds.max.y - bounds.min.y);

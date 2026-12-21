@@ -476,7 +476,11 @@
       return slot;
     }
 
-    if (slot.wall && slot.x == null) {
+    /* Как и в RoomPlacement.isWallSlot: `wall` у мебели — только ориентация.
+     * Настенными считаем реально навесные категории или явный mount. */
+    var wallMounted = slot.mount === 'wall' ||
+      (!!slot.wall && /artwork|mirror|clock|frame|curtain|surface-wall|shelf/i.test(String(slot.kind || '')));
+    if (wallMounted && slot.x == null) {
       var wallLength = (slot.wall === 'north' || slot.wall === 'south') ? L : W;
       slot.width = safeSize(model.w, slot.width || 0.9, 0.2, wallLength - 0.2);
       slot.height = safeSize(model.h, slot.height || 0.7, 0.15, Math.max(0.2, H - 0.4));

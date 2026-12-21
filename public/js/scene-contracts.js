@@ -37,12 +37,24 @@
     return (slot && slot.product) || {};
   }
 
+  /* Мебель у стены остаётся напольной: `wall` — только ориентация/привязка.
+   * Родитель wall_* получают лишь реально навесные объекты. */
+  function wallMounted(slot) {
+    if (!slot) return false;
+    if (slot.mount === 'wall') return true;
+    if (!slot.wall) return false;
+    var mountedKind = /artwork|mirror|clock|frame|curtain|surface-wall|shelf/i;
+    if (slot.y != null && num(slot.y, 0) <= 0 && (slot.x != null || slot.z != null) &&
+        !mountedKind.test(String(slot.kind || ''))) return false;
+    if (mountedKind.test(String(slot.kind || ''))) return true;
+    var model = modelOf(slot);
+    return model.mount === 'wall' || mountedKind.test(String(model.kind || ''));
+  }
+
   function parentOf(slot, art) {
     if (!slot) return FLOOR_PARENT.living;
     if (slot.mount === 'ceiling' || modelOf(slot).mount === 'ceiling') return 'ceiling';
-    if (slot.wall || slot.mount === 'wall' || modelOf(slot).mount === 'wall') {
-      return 'wall_' + (slot.wall || 'north');
-    }
+    if (wallMounted(slot)) return 'wall_' + (slot.wall || 'north');
     return FLOOR_PARENT[art && art.roomType] || FLOOR_PARENT.living;
   }
 
@@ -60,7 +72,10 @@
     var parent = parentOf(slot, null);
     if (parent === 'ceiling') relations.push('MOUNTED_ON:ceiling');
     else if (parent.indexOf('wall_') === 0) relations.push('AGAINST_WALL:' + parent.slice(5));
-    else relations.push('ON_FLOOR:' + parent);
+    else {
+      relations.push('ON_FLOOR:' + parent);
+      if (slot.wall) relations.push('AGAINST_WALL:' + slot.wall);
+    }
 
     if (slot.zone) relations.push('IN_ZONE:' + slot.zone);
 
@@ -94,11 +109,11 @@
 
   function dimensionsOf(slot) {
     var model = modelOf(slot);
-    var wall = !!slot.wall || slot.mount === 'wall' || model.mount === 'wall';
+    var mounted = wallMounted(slot);
     return {
-      width: round(wall ? num(slot.width, num(slot.w, num(model.w, 0.5))) : num(slot.w, num(model.w, 0.5)), 3),
+      width: round(mounted ? num(slot.width, num(slot.w, num(model.w, 0.5))) : num(slot.w, num(model.w, 0.5)), 3),
       depth: round(num(slot.d, num(model.d, 0.5)), 3),
-      height: round(wall ? num(slot.height, num(slot.h, num(model.h, 0.5))) : num(slot.h, num(model.h, 0.5)), 3)
+      height: round(mounted ? num(slot.height, num(slot.h, num(model.h, 0.5))) : num(slot.h, num(model.h, 0.5)), 3)
     };
   }
 
@@ -108,10 +123,10 @@
     if (slot.mount === 'ceiling' || model.mount === 'ceiling') {
       return num(slot.y, num(spec && spec.height, 2.7) - dims.height - 0.05);
     }
-    if (slot.wall || slot.mount === 'wall' || model.mount === 'wall') {
-      return num(slot.y, num(model.y, 1.5));
+    if (wallMounted(slot)) {
+      return num(slot.y, num(model.y, 1.5)) - dims.height / 2;
     }
-    return num(slot.y, 0);
+    return Math.max(0, num(slot.y, 0));
   }
 
   function objectFromSlot(slot, index, art, all) {

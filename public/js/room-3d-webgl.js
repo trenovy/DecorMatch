@@ -10,6 +10,24 @@
   var GLB_CACHE = Object.create(null);
   var WEBGL_SUPPORTED = null;
 
+  /* EffectComposer хранит буферы в линейном пространстве. Финальный проход
+   * обязан перевести результат в sRGB, иначе картинка станет тусклой/белой. */
+  var OUTPUT_SHADER = {
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: [
+      'varying vec2 vUv;',
+      'void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform sampler2D tDiffuse;',
+      'varying vec2 vUv;',
+      'void main() {',
+      '  vec4 texel = texture2D(tDiffuse, vUv);',
+      '  gl_FragColor = vec4(pow(max(texel.rgb, 0.0), vec3(1.0 / 2.2)), texel.a);',
+      '}'
+    ].join('\n')
+  };
+
   var STYLE_PALETTES = {
     neon: ['#3a3f70', '#ff4fa3', '#4fe3ff', '#2a1f42'],
     hermitage: ['#efe4d2', '#8c3b3f', '#d8b065', '#9c7046'],
@@ -33,6 +51,35 @@
         text.charAt(2) + text.charAt(2);
     }
     return fallback || '#d8c9b2';
+  }
+
+  /* three.js r128 трактует hex как линейный цвет. Палитра каталога — sRGB:
+   * без конвертации все материалы пересвечиваются и сцена становится белой. */
+  function toLinear(value, fallback) {
+    if (value && value.isColor) return value.clone();
+    var result = new THREE.Color(color(value, fallback));
+    if (result.convertSRGBToLinear) result.convertSRGBToLinear();
+    return result;
+  }
+
+  function shade(value, factor, fallback) {
+    return toLinear(value, fallback).multiplyScalar(factor);
+  }
+
+  /* У мебели `wall` означает только «приставлена к стене», а не монтаж.
+   * Настенными считаются реально навесные категории — как в room-placement. */
+  function wallMounted(slot) {
+    if (!slot) return false;
+    if (slot.mount === 'wall') return true;
+    if (!slot.wall) return false;
+    var mountedKind = /artwork|mirror|clock|frame|curtain|surface-wall|shelf/i;
+    /* Слот с явной напольной позицией не становится настенным из-за того,
+     * что каталог подобрал товар отделки стен. */
+    if (slot.y != null && num(slot.y, 0) <= 0 && (slot.x != null || slot.z != null) &&
+        !mountedKind.test(String(slot.kind || ''))) return false;
+    if (mountedKind.test(String(slot.kind || ''))) return true;
+    var model = slot.model3d || {};
+    return model.mount === 'wall' || mountedKind.test(String(model.kind || ''));
   }
 
   function paletteOf(art) {
@@ -85,13 +132,13 @@
   function material(params) {
     var settings = params || {};
     return new THREE.MeshStandardMaterial({
-      color: settings.color || '#d8c9b2',
+      color: toLinear(settings.color, '#d8c9b2'),
       roughness: settings.roughness == null ? 0.82 : settings.roughness,
       metalness: settings.metalness || 0,
       transparent: !!settings.transparent,
       opacity: settings.opacity == null ? 1 : settings.opacity,
       side: settings.side || THREE.FrontSide,
-      emissive: settings.emissive || '#000000',
+      emissive: toLinear(settings.emissive, '#000000'),
       emissiveIntensity: settings.emissiveIntensity || 0
     });
   }
@@ -259,10 +306,15 @@
   function architecture(spec, palette) {
     var group = new THREE.Group();
     var L = num(spec.length, 5), W = num(spec.width, 4), H = num(spec.height, 2.7);
-    var floor = addBox(group, L, 0.06, W, 0, -0.03, 0, palette[3], { castShadow: false, roughness: 0.95 });
+    /* Архитектура независимо от палитры мебели: пол заметно темнее стен,
+     * иначе светлая скандинавская гамма сливается в один белый тон. */
+    var floorTint = shade(palette[3], 0.52, '#77654f');
+    var wallTint = shade(palette[0], 0.66, '#b6a893');
+    var ceilingTint = shade(palette[0], 0.86, '#ddd3c2');
+    var floor = addBox(group, L, 0.06, W, 0, -0.03, 0, floorTint, { castShadow: false, roughness: 0.95 });
     floor.receiveShadow = true;
 
-    var ceiling = addBox(group, L, 0.05, W, 0, H + 0.025, 0, palette[0],
+    var ceiling = addBox(group, L, 0.05, W, 0, H + 0.025, 0, ceilingTint,
       { castShadow: false, roughness: 1 });
     ceiling.visible = false;
 
@@ -285,7 +337,7 @@
         }, length));
       }
       var mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material({
-        color: palette[0], roughness: 0.96, side: THREE.DoubleSide
+        color: wallTint, roughness: 0.96, side: THREE.DoubleSide
       }));
       mesh.receiveShadow = true;
       mesh.userData.wall = wall;
@@ -301,17 +353,19 @@
 
   function slotTransform(slot, spec) {
     var model = slot.model3d || {};
-    var wall = !!slot.wall || slot.mount === 'wall' || model.mount === 'wall';
+    var mounted = wallMounted(slot);
     var ceiling = slot.mount === 'ceiling' || model.mount === 'ceiling';
     var H = num(spec.height, 2.7);
-    var w = num(wall ? (slot.width || slot.w) : slot.w, num(model.w, 0.5));
+    var w = num(mounted ? (slot.width || slot.w) : slot.w, num(model.w, 0.5));
     var d = num(slot.d, num(model.d, 0.5));
-    var h = num(wall ? (slot.height || slot.h) : slot.h, num(model.h, 0.5));
+    var h = num(mounted ? (slot.height || slot.h) : slot.h, num(model.h, 0.5));
+    /* Полная мебель и декор стоят на полу: y — это нижняя точка. Только
+     * реально навесные объекты центрируются по y. */
     var baseY = ceiling
       ? num(slot.y, H - h - 0.05)
-      : wall
+      : mounted
         ? num(slot.y, num(model.y, 1.5)) - h / 2
-        : num(slot.y, 0);
+        : Math.max(0, num(slot.y, 0));
     return {
       x: num(slot.x, 0), z: num(slot.z, 0), rot: num(slot.rot, 0),
       w: Math.max(0.02, w), d: Math.max(0.02, d), h: Math.max(0.02, h),
@@ -330,9 +384,9 @@
         if (!mat) return;
         mat.side = THREE.FrontSide;
         if (mat.color && mat.color.r > 0.92 && mat.color.g > 0.92 && mat.color.b > 0.92) {
-          mat.color = new THREE.Color(tint);
+          mat.color = toLinear(tint, '#d8c9b2');
         }
-        if ('envMapIntensity' in mat) mat.envMapIntensity = 1.15;
+        if ('envMapIntensity' in mat) mat.envMapIntensity = 0.55;
       });
     });
     var box = new THREE.Box3().setFromObject(clone);
@@ -359,13 +413,14 @@
       canvas.height = 128;
       var ctx = canvas.getContext('2d');
       var gradient = ctx.createLinearGradient(0, 0, 0, 128);
-      gradient.addColorStop(0, '#dfe9ff');
-      gradient.addColorStop(0.45, '#fff6e8');
-      gradient.addColorStop(0.62, '#b9a88e');
-      gradient.addColorStop(1, '#6a6259');
+      gradient.addColorStop(0, '#b9c9df');
+      gradient.addColorStop(0.45, '#e8dcc8');
+      gradient.addColorStop(0.62, '#97866e');
+      gradient.addColorStop(1, '#4b433a');
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, 256, 128);
       var texture = new THREE.CanvasTexture(canvas);
+      texture.encoding = THREE.sRGBEncoding;
       texture.mapping = THREE.EquirectangularReflectionMapping;
       var pmrem = new THREE.PMREMGenerator(renderer);
       pmrem.compileEquirectangularShader();
@@ -379,9 +434,9 @@
   }
 
   function lighting(scene, palette) {
-    var hemi = new THREE.HemisphereLight(0xf4f0e7, 0x8b7c66, 0.85);
-    var ambient = new THREE.AmbientLight(0xffffff, 0.22);
-    var sun = new THREE.DirectionalLight(0xfff3dc, 1.25);
+    var hemi = new THREE.HemisphereLight(toLinear('#f4f0e7'), toLinear('#6e5c47'), 0.55);
+    var ambient = new THREE.AmbientLight(toLinear('#ffffff'), 0.1);
+    var sun = new THREE.DirectionalLight(toLinear('#fff3dc'), 0.85);
     sun.position.set(3.5, 5.5, 3);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 1024;
@@ -393,9 +448,9 @@
     sun.shadow.camera.near = 0.5;
     sun.shadow.camera.far = 24;
     sun.shadow.bias = -0.0008;
-    var warm = new THREE.PointLight(new THREE.Color(palette[1] || '#ffd6a5'), 0, 7);
+    var warm = new THREE.PointLight(toLinear(palette[1], '#ffd6a5'), 0, 7);
     warm.position.set(-1.5, 2.15, 0.8);
-    var accent = new THREE.PointLight(new THREE.Color(palette[2] || '#c9e0ff'), 0, 6);
+    var accent = new THREE.PointLight(toLinear(palette[2], '#c9e0ff'), 0, 6);
     accent.position.set(1.4, 1.9, -1.2);
     [hemi, ambient, sun, warm, accent].forEach(function (light) { scene.add(light); });
     return { hemi: hemi, ambient: ambient, sun: sun, warm: warm, accent: accent };
@@ -403,9 +458,9 @@
 
   function applyLighting(lights, name) {
     var groups = {
-      day: { hemi: 0.9, ambient: 0.24, sun: 1.3, warm: 0, accent: 0 },
-      evening: { hemi: 0.34, ambient: 0.16, sun: 0.22, warm: 1.5, accent: 0.25 },
-      accent: { hemi: 0.48, ambient: 0.18, sun: 0.45, warm: 0.45, accent: 1.25 }
+      day: { hemi: 0.55, ambient: 0.1, sun: 0.85, warm: 0, accent: 0 },
+      evening: { hemi: 0.18, ambient: 0.07, sun: 0.12, warm: 1.1, accent: 0.18 },
+      accent: { hemi: 0.28, ambient: 0.09, sun: 0.3, warm: 0.4, accent: 0.9 }
     };
     var values = groups[name] || groups.day;
     if (!lights) return name in groups ? name : 'day';
@@ -460,8 +515,8 @@
     var state = {
       mode: showroom || options.mode !== 'inside' ? 'orbit' : 'inside',
       yaw: options.yaw != null ? num(options.yaw, 0) : (showroom ? -0.72 : -0.68),
-      pitch: options.pitch != null ? num(options.pitch, 0) : (showroom ? 0.5 : 0.42),
-      distance: num(options.distance, maxDim * (showroom ? 1.65 : 2.05)),
+      pitch: options.pitch != null ? num(options.pitch, 0) : (showroom ? 0.38 : 0.26),
+      distance: num(options.distance, maxDim * (showroom ? 1.45 : 1.25)),
       fov: 58,
       drag: null,
       raf: 0,
@@ -475,13 +530,14 @@
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.outputEncoding = THREE.sRGBEncoding;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.06;
+      renderer.toneMappingExposure = 0.86;
       container.style.position = container.style.position || 'relative';
       container.appendChild(canvas);
       container.appendChild(hud);
 
       var scene = new THREE.Scene();
-      scene.background = new THREE.Color(showroom ? '#f7f3ee' : '#ece5da');
+      /* Тёмный нейтральный фон отделяет светлую комнату от пустого кадра. */
+      scene.background = toLinear(showroom ? '#e9e2d7' : '#3a352e', '#3a352e');
       var env = environment(renderer);
       if (env) scene.environment = env;
       var lights = lighting(scene, palette);
@@ -492,11 +548,15 @@
       scene.add(built.group);
 
       var composer = null;
-      if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass) {
+      if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass && THREE.ShaderPass) {
         composer = new THREE.EffectComposer(renderer);
         composer.addPass(new THREE.RenderPass(scene, camera));
-        var bloom = new THREE.UnrealBloomPass(new THREE.Vector2(1, 1), 0.16, 0.42, 0.93);
+        /* Порог выше 1 и минимальная сила: bloom только по HDR-бликам, не по всей сцене.
+         * UnrealBloomPass не должен быть последним — иначе он рисует только
+         * свечение и теряет саму сцену. */
+        var bloom = new THREE.UnrealBloomPass(new THREE.Vector2(1, 1), 0.055, 0.2, 1.02);
         composer.addPass(bloom);
+        composer.addPass(new THREE.ShaderPass(OUTPUT_SHADER));
       }
 
       var objects = [];
@@ -642,7 +702,7 @@
         if (mode !== 'orbit' && mode !== 'inside') return;
         state.mode = mode;
         if (mode === 'inside') { state.yaw = 0; state.pitch = 0; state.fov = 62; }
-        else { state.yaw = -0.68; state.pitch = 0.42; state.distance = maxDim * 2.05; state.fov = 58; }
+        else { state.yaw = -0.68; state.pitch = 0.26; state.distance = maxDim * 1.25; state.fov = 58; }
       }
 
       function onPointerDown(event) {

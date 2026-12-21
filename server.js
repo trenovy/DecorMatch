@@ -1677,6 +1677,10 @@ function attachSceneModels(art, callback) {
 
     (art.layout || []).forEach(function (slot) {
       var allowed = Product3D.compatibleKinds(slot.kind);
+      /* Настенный товар можно ставить только в настенный слот. У мебели
+       * `wall` означает лишь положение у стены, пол всё равно остаётся опорой. */
+      var wallMount = slot.mount === 'wall' ||
+        (!!slot.wall && /artwork|mirror|clock|frame|curtain|surface-wall|shelf/i.test(String(slot.kind || '')));
       var best = null;
       var bestScore = -Infinity;
       scored.forEach(function (item) {
@@ -1687,7 +1691,9 @@ function attachSceneModels(art, callback) {
         else if (model.kind && model.kind !== 'box') score -= 18;
         if (slot.mount === 'ceiling' && model.mount === 'ceiling') score += 10;
         if (slot.mount === 'ceiling' && model.mount !== 'ceiling') score -= 25;
-        if (slot.wall && model.mount === 'wall') score += 8;
+        if (wallMount && model.mount === 'wall') score += 8;
+        if (wallMount && model.mount !== 'wall') score -= 20;
+        if (!wallMount && model.mount === 'wall') score -= 30;
         if (score > bestScore) { best = item.product; bestScore = score; }
       });
       if (!best) return;
@@ -1699,7 +1705,24 @@ function attachSceneModels(art, callback) {
         url: best.url, category: best.category, source: best.source,
         description: best.description, model3d: model3d
       };
-      Product3D.fitSlot(slot, model3d, art.roomSpec);
+      if (allowed.indexOf(model3d.kind) >= 0) {
+        Product3D.fitSlot(slot, model3d, art.roomSpec);
+      } else {
+        /* В демо-каталоге нет всех категорий: не даём чужому товару
+         * перезаписать габариты и опору слота (иначе мебель «парит»). */
+        var shape = Object.assign({}, model3d, {
+          kind: slot.kind || model3d.kind,
+          w: slot.w || model3d.w, d: slot.d || model3d.d, h: slot.h || model3d.h,
+          mount: slot.mount || (model3d.mount === 'wall' && wallMount ? 'wall' : 'floor')
+        });
+        Product3D.fitSlot(slot, shape, art.roomSpec);
+        if (slot.model3d) {
+          slot.model3d.catalogKind = model3d.kind;
+          slot.model3d.asset = model3d.asset;
+          slot.model3d.image = model3d.image;
+          slot.model3d.color = slot.color || model3d.color;
+        }
+      }
       assigned.push(slot);
     });
 
